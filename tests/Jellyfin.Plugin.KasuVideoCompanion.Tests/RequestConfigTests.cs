@@ -455,6 +455,55 @@ public class RequestConfigTests
         Assert.Equal(GuestVerdictKind.Deny, GuestAccessRules.Decide(request, scope).Kind);
     }
 
+    // --- What is announced and documented ----------------------------------------
+    private static string Readme([System.Runtime.CompilerServices.CallerFilePath] string here = "") =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "README.md"));
+
+    [Fact]
+    public void ItIsAnnouncedWithWhatWasThereBefore() =>
+        Assert.Equal(["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests"], CompanionController.Capabilities);
+
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public void TheReadmeNamesEveryRoute(string controller, string route)
+    {
+        Assert.NotEmpty(controller);
+        Assert.Contains(route == "POST " ? "| `POST` (no more path) |" : $"`{route}`", Readme(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheReadmeNamesEveryRefusalWithItsStatus()
+    {
+        var list = Readme().Split("Refusals\nanswer", StringSplitOptions.None).Last().Split("## Settings")[0].ReplaceLineEndings(" ");
+        foreach (var error in typeof(RequestError).GetFields(BindingFlags.Public | BindingFlags.Static).Select(f => (RequestError)f.GetValue(null)!))
+        {
+            Assert.Matches($"`{error.Code}`[^()]*\\({RequestControllerBase.StatusOf(error)}\\b", list);
+        }
+    }
+
+    [Fact]
+    public void TheReadmeNamesEveryFieldOfTheAnswers()
+    {
+        var readme = Readme();
+        foreach (var type in new[] { typeof(RequestStatus), typeof(TmdbPage), typeof(TmdbSeries), typeof(TitleView), typeof(MyRequest), typeof(QueuePage), typeof(QueuedRequest), typeof(RequestProgress), typeof(RequestConfigView), typeof(RequestConfigInput), typeof(SendOptions), typeof(TargetChoices), typeof(TargetProfile), typeof(TargetFolder), typeof(DecisionInput), typeof(RequestInput) })
+        {
+            foreach (var name in type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(p => p.Name))
+            {
+                Assert.True(readme.Contains($"\"{name}\"", StringComparison.Ordinal) || readme.Contains($"`{name}`", StringComparison.Ordinal), $"{type.Name}.{name}");
+            }
+        }
+    }
+
+    [Fact]
+    public void TheReadmeNamesEveryStateARequesterIsTold()
+    {
+        var readme = Readme();
+        foreach (var state in new[] { "pending", "approved", "downloading", "partly-available", "completed", "declined", "cancelled", "gone" })
+        {
+            Assert.Contains($"`{state}`", readme, StringComparison.Ordinal);
+        }
+    }
+
     // --- What a check is about -------------------------------------------------
     [Theory]
     [InlineData("http://elsewhere", null)]

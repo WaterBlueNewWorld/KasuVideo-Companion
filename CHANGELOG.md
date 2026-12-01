@@ -6,6 +6,30 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
 
 ## [Unreleased]
 
+## [0.3.0] - unreleased
+
+### Added
+- **Series requests**, off until an administrator sets them up (Sonarr's address and key, TMDB's
+  read token). Members search TMDB or look at what is trending, pick seasons as the server's Sonarr
+  numbers them, and ask; five pending requests each, unless an administrator says otherwise. An
+  administrator approves with a quality profile, a root folder and a kind; the companion adds the
+  series to Sonarr with those seasons and nothing else, and has it look for them. Routes under
+  `/KasuVideo/Requests`; the `seriesRequests` capability.
+- **What becomes of a send is found out, never guessed:** an add that a crash, a full disk or a
+  lost answer cut off is asked about, and no series is added twice. A series that was in Sonarr
+  before is an administrator's to decide on.
+- **A request is completed** when Sonarr has every aired episode of its seasons, none is to come,
+  and a library has them. A member is told of the libraries only what they can see.
+- **Parental control:** accounts under it find, in lists and by id, only series that TMDB doesn't
+  mark as adult or softcore and whose US rating is within their limit.
+
+### Security
+- Sonarr's key (it can do anything to that Sonarr) and TMDB's token are in a file of their own that
+  only the server's user may read, not in the plugin's settings, which Jellyfin hands to
+  administrators and API keys and takes back changed. No answer or log holds them; another address
+  never gets the saved key; a redirect is never followed; uninstalling deletes them.
+- Guests and API keys (which are no user) can't use series requests.
+
 ## [0.2.0] - 2026-11-26
 
 ### Added

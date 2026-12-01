@@ -55,10 +55,10 @@ public class CompanionController : ControllerBase
 
     /// <summary>
     /// What this companion can do besides the manifests, by name, so KasuVideo offers only what
-    /// the installed version has: its settings and room settings, guest passes, and notices to the
-    /// rooms server when a pass ends (its address among the settings).
+    /// the installed version has: its settings and room settings, guest passes, notices to the rooms
+    /// server when a pass ends (its address among the settings), and series requests.
     /// </summary>
-    public static readonly IReadOnlyList<string> Capabilities = ["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices"];
+    public static readonly IReadOnlyList<string> Capabilities = ["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests"];
 
     /// <summary>The companion's version and contract, so KasuVideo knows it is there.</summary>
     /// <returns>Its name, version, the contract it speaks, where its source is, and what it can do.</returns>

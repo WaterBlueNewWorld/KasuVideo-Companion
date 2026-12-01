@@ -11,7 +11,7 @@
 > * Simple, I was bored and I am lazy.
 
 ## Your AI Slop plugin, sir.
-A Jellyfin server plugin made for KasuVideo, a web frontend for Jellyfin. It does three things
+A Jellyfin server plugin made for KasuVideo, a web frontend for Jellyfin. It does four things
 Jellyfin itself doesn't do for KasuVideo:
 
 1. **What do the server's plugins add to KasuVideo?** Plugins describe their additions (entries
@@ -27,11 +27,15 @@ Jellyfin itself doesn't do for KasuVideo:
    the server: opening the invite link makes them a short-lived, confined account, deleted when
    the pass ends ([Guest passes](#guest-passes)). Administrators change the settings from
    KasuVideo's own page for the companion; it has no page in Jellyfin's dashboard.
+4. **Series requests** (from 0.3.0). Members ask for series that aren't in the library, an
+   administrator approves, and the companion adds them to the server's own Sonarr and says when
+   they have arrived ([Series requests](#series-requests)).
 
 The first two change nothing on the server. Guest passes are off until an administrator turns
-them on; then they make and delete users. KasuVideo works without the companion: plugins'
-additions show for administrators only, the "what it does for the server" panel isn't there,
-and there are no guest passes.
+them on; then they make and delete users. Series requests are off until an administrator sets them
+up; then they add series to Sonarr. KasuVideo works without the companion: plugins' additions show
+for administrators only, the "what it does for the server" panel isn't there, and there are no
+guest passes or series requests.
 
 The manifest format is KasuVideo's, documented in its repository (`docs/PLUGIN_MANIFEST.md`);
 the companion only finds the manifests and hands them over, whatever they contain.
@@ -42,7 +46,7 @@ All under the server's base URL (for example `/jellyfin`, if the server has that
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`. |
+| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, and from 0.3.0 `seriesRequests`. |
 | `GET /KasuVideo/Companion/Manifests` | Any signed-in user | `{ "Manifests": [{ "PluginId", "PluginName", "PluginVersion", "Page", "Manifest" }] }`: the manifest of every **active** plugin, read from the plugin's own resources. A page that isn't JSON is left out and logged (without its content). |
 | `GET /KasuVideo/Companion/Implementations` | Administrators (`RequiresElevation`) | `{ "Plugins": [{ "Id", "Name", "Version", "Status", "Interfaces": [{ "Interface", "Name", "Types" }], "Routes" }] }`: for every plugin, the Jellyfin interfaces its public types implement and the API routes its controllers add. |
 
@@ -85,6 +89,38 @@ Refusals answer `{ "Error": code }`: `off`, `not-inviter`, `guest`, `not-in-grou
 `bad-group`, `bad-libraries`, `bad-hours`, `bad-name`, `bad-device` (400); `too-many`,
 `name-taken` (409); `invalid`, `not-found`, `not-guest` (404); `too-many-requests` (429);
 `failed` (500); and from the guard, `guest-not-allowed`, `guest-item`, `guest-group` (403).
+
+From 0.3.0, series requests ([below](#series-requests)), all under `/KasuVideo/Requests`. Members
+are signed-in users who aren't guests; an API key isn't one, nor an administrator.
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET Status` | Members | `{ "Enabled", "Pending", "MaxPending" }`: whether series can be requested, and how many pending requests the caller has and may have. A companion before 0.3.0 answers 404. |
+| `GET Search` | Members, 20 a minute | `?query=` (2–100 characters) `&page=` (1–500) `&language=` (`en`, `en-GB`, `es`, `es-MX`, `ja`, `zh`): `{ "Series": [{ "Id", "Name", "OriginalName", "Year", "Overview", "Poster", "Adult", "Softcore" }], "HasMore" }`. `Id` is TMDB's; `Poster` a path on TMDB's picture server. A page may be shorter than another, or empty, with more to follow. |
+| `GET Trending` | Members, 30 a minute | `?page=&language=`: the same, the series people look at this week. |
+| `GET Titles/{tmdbId:int}` | Members, 30 a minute | `?language=`: `{ "Series", "Requestable", "Seasons", "Rating", "InLibrary", "Mine" }`. `Seasons` are Sonarr's, 0 the specials; `Rating` is the US one; `InLibrary` is the series' item when the caller can see it (it can't be asked for then); `Mine` is the caller's open request for it. |
+| `POST` (no more path) | Members, 10 a minute | `{ "TmdbId", "Seasons" }`: asks. Answers the request, as in `Mine`. |
+| `GET Mine` | Members, 60 a minute | `{ "Requests": [{ "Id", "TmdbId", "Title", "Year", "Seasons", "State", "DeclineReason", "CreatedAt", "ChangedAt", "ItemId" }] }`, newest first. `State` is `pending`, `approved`, `downloading`, `partly-available`, `completed`, `declined`, `cancelled` or `gone`. |
+| `DELETE Mine/{id:guid}` | Members, 10 a minute | Takes back a pending request of one's own. |
+| `GET Queue` | Administrators | `?closed=&start=&limit=` (1–100): `{ "Total", "Requests" }`, the open ones oldest first or the closed ones newest first. Each has `Id`, `Revision`, `RequesterId`, `RequesterName`, `TmdbId`, `TvdbId`, `Title`, `Year`, `Seasons`, `State`, `Problem`, `Options`, `Attempts`, `LinkedTo`, `DecidedByName`, `DeclineReason`, `CreatedAt`, `ChangedAt`, `InLibrary`, `RequesterSees` and, while it waits for its episodes, `Progress` (`Downloading`, `Files`, `Aired`, `StillAiring`, `NotInLibrary`, `Stale`). |
+| `POST Queue/{id:guid}/Approve` | Administrators | `{ "Revision", "Options": { "ProfileId", "RootFolder", "Type" } }`; `Type` is `Standard`, `Anime` or `Daily`. It is sent in the background. |
+| `POST Queue/{id:guid}/Decline` | Administrators | `{ "Revision", "Reason" }`; the requester reads the reason (200 characters). |
+| `POST Queue/{id:guid}/Retry` | Administrators | `{ "Revision", "Options" }`: sends a failed one, or one that needs a decision, again; without options, with those it had. |
+| `POST Queue/{id:guid}/Link` | Administrators | `{ "Revision" }`: accepts that the series is, or will be, there by other means. |
+| `GET Settings` | Administrators | `{ "Revision", "Enabled", "MaxPending", "SonarrUrl", "HasSonarrKey", "HasTmdbToken", "Defaults" }`. Never a key. |
+| `POST Settings` | Administrators | `{ "Revision", "Enabled", "MaxPending" (0–50), "SonarrUrl", "SonarrKey", "TmdbToken", "Defaults" }`; an empty key or token keeps the saved one; `400 { "Problems": { name: message } }`. A new address drops the saved key and the defaults. |
+| `DELETE Settings/Keys/Sonarr`, `DELETE Settings/Keys/Tmdb` | Administrators | Forgets a key, which turns requests off. |
+| `GET Settings/Choices` | Administrators, 20 a minute | The saved Sonarr's `{ "Profiles": [{ "Id", "Name" }], "RootFolders": [{ "Path", "Accessible" }] }`. |
+| `POST Check/Sonarr` | Administrators, 10 a minute with the next | `{ "Url", "Key" }`, both or neither (for the saved ones): `{ "Result" }`: `ok`, `not-set`, `refused`, `not-sonarr` (or older than 4) or `unavailable`. |
+| `POST Check/Tmdb` | Administrators | `{ "Token" }`, or nothing for the saved one: `ok`, `not-set`, `refused` or `unavailable`. |
+
+What is `null` is left out of an answer. A decision names the `Revision` it was made on. Refusals
+answer `{ "Error": code }`: `off`, `no-user`, `guest-not-allowed`, `not-admin` (403); `bad-seasons`,
+`bad-options`, `bad-query`, `bad-page`, `bad-check` (400); `not-found` (404); `already-requested`,
+`already-available`, `too-many`, `state`, `changed`, `requester-gone` (409); `not-requestable` (422);
+`tmdb-unavailable`, `sonarr-unavailable` (424, whatever they answered: a 401 of theirs would look like
+the end of the caller's own session); `too-many-requests` (429, with `Retry-After`);
+`store-unavailable` (503).
 
 ## Settings
 
@@ -236,6 +272,54 @@ A group made by a client that queues something without those requests (a stock c
 a group while already playing) isn't known, so its items stay closed to guests. The server's
 WebSocket and raw endpoints aren't controller actions and don't pass through the guard.
 
+## Series requests
+
+Members ask for seasons of series that aren't in the library; nothing goes to Sonarr until an
+administrator approves. Set up from KasuVideo's page for the companion: the address and API key of the
+server's own **Sonarr 4**, and a **TMDB API read access token** of the administrator's own (a free TMDB
+account; TMDB's terms allow non-commercial use). This product uses the TMDB API but is not endorsed
+or certified by TMDB.
+
+1. **Finding.** Search and trending come from TMDB. A title's seasons come from Sonarr's own lookup of
+   its TVDB id, because the two number seasons differently for many series; a title without a TVDB id,
+   or that Sonarr doesn't know, can't be asked for. Posters are loaded by the browser from TMDB's
+   picture server, which so sees members' addresses.
+2. **Asking.** What was found and what there is, is asked again; a browser sends only the TMDB id and
+   the numbers of the seasons. One open request for a series each, and `MaxPending` pending ones (5). An
+   administrator's own is approved at once when there are defaults to approve it with.
+3. **Deciding.** An administrator approves with a profile, a root folder and a kind (Sonarr's lookup
+   calls everything standard, so anime has to be said), or declines with a reason. Approving one links
+   the pending ones for the same seasons to it. Other seasons of a series under way, and a series Sonarr
+   has already, are left for the administrator (`NeedsAdmin`): link it, retry it or decline it.
+4. **Sending.** One at a time: ask Sonarr whether it has the series, look it up, save that the add is
+   about to be made, make it, save how it ended. An add without an answer is asked about, and Sonarr's
+   "no" isn't believed for two minutes (it may still be on its way); after three that came to nothing an
+   administrator decides. An add monitors the seasons asked for and nothing else, no new ones either.
+   While Sonarr can't be asked, sending waits 15 seconds, then twice as long each time, 5 minutes at most.
+5. **Arriving.** Every five minutes, soon after something is added to a library, and when someone looks.
+   A request is completed when Sonarr has every aired episode of its seasons, none is to come, and one
+   library has as many (after an hour, fewer will do). One whose series Sonarr goes on not having for
+   five minutes is `gone`. A Sonarr that can't be asked says nothing.
+6. **Telling.** A member is told of the libraries only what they can see, parental control included.
+   What was completed where they can't see it stays `approved` for them, and a series there looks, to
+   them, as if it weren't. Why a send failed, or that Sonarr has a series already, is for administrators.
+
+**Parental control.** An account with a highest rating, blocked unrated series, or blocked or allowed
+tags finds only series that TMDB doesn't mark as adult or softcore. With a highest rating or blocked
+unrated series, also only those with a US rating for television, within the limit, on Jellyfin's own
+scale. This holds for lists, for a title by its id and for a request; what is kept back answers as if it
+didn't exist. TMDB's ratings are entered by volunteers, and some are wrong: an administrator approves
+each request, and Jellyfin's own limits hold once it is in the library.
+
+**What is kept.** The requests in `series-requests.json` and the settings with their keys in
+`series-requests-settings.json`, in the plugin's folder
+(`<config>/plugins/Jellyfin.Plugin.KasuVideoCompanion/`), readable by Jellyfin's user only. A file that
+can't be read, or that a newer companion wrote, makes series requests unavailable
+(`503 store-unavailable`) until it can; it is never taken for an empty one nor written over. Closed
+requests go after 90 days, or when one person has more than a hundred. A deleted user's go once the user
+has been gone for five minutes, those under way once they've ended. Uninstalling deletes the settings
+and keys and leaves the requests.
+
 ## Installing
 
 ### From its plugin repository
@@ -253,13 +337,13 @@ installed are offered each new version. It needs Jellyfin 10.11 or newer.
 ### By hand
 
 Build it (below), copy the DLL into a folder of its own under the server's plugin folder,
-`<config>/plugins/KasuVideo Companion_0.2.0.0/`, then restart the server. For a server in
+`<config>/plugins/KasuVideo Companion_0.3.0.0/`, then restart the server. For a server in
 Docker (a container named `jellyfin`, config at `/config`):
 
 ```bash
 # Under Git Bash on Windows, stop it rewriting paths first: export MSYS_NO_PATHCONV=1
 docker cp bin/Release/net9.0/Jellyfin.Plugin.KasuVideoCompanion.dll jellyfin:/tmp/c.dll
-docker exec jellyfin sh -c 'mkdir -p "/config/plugins/KasuVideo Companion_0.2.0.0" && mv /tmp/c.dll "/config/plugins/KasuVideo Companion_0.2.0.0/Jellyfin.Plugin.KasuVideoCompanion.dll"'
+docker exec jellyfin sh -c 'mkdir -p "/config/plugins/KasuVideo Companion_0.3.0.0" && mv /tmp/c.dll "/config/plugins/KasuVideo Companion_0.3.0.0/Jellyfin.Plugin.KasuVideoCompanion.dll"'
 docker restart jellyfin
 ```
 
@@ -285,7 +369,9 @@ provides them.
 dotnet test tests/Jellyfin.Plugin.KasuVideoCompanion.Tests
 ```
 
-The tests (xUnit) run without a Jellyfin server: guest passes' rules, store, codes, names and
+The tests (xUnit) run without a Jellyfin server, a Sonarr or a network: series requests (their rules,
+store, sending, arriving, what is told to whom, and what TMDB and Sonarr may answer, from servers in
+memory that answer anything), guest passes' rules, store, codes, names and
 policy, the settings' ranges, the visitors' rate limit, the guard's allow-list (with every
 argument it checks), the group tracker and what notes it, the guests' stalls, and passes ending
 when the server stops. A fake stands in for Jellyfin
@@ -302,8 +388,10 @@ out). CI runs it on every push to `main`.
 | `Api/CompanionController.cs` | Info, Manifests, Implementations and NoticeKey. |
 | `Api/SettingsController.cs` | Settings, RoomSettings and the rooms server's check. |
 | `Api/GuestsController.cs` | Guest passes' routes. |
+| `Api/RequestsController.cs`, `Api/RequestAdminController.cs` | Series requests' routes, for members and for administrators. |
 | `Configuration/` | The settings (`PluginConfiguration`) and their ranges (`SettingsBounds`). |
 | `Guests/` | Guest passes: the rules (`GuestPassService`), the store, codes, names, the guest policy, the provider that refuses passwords, Jellyfin's side (`JellyfinGuestAccounts`), the two scheduled tasks (`GuestPassCleanupTask`, `LeftoverGuestAccountsTask`), the visitors' rate limit, the guard (`GuestGuard`, `GuestAccessRules`, `GroupTracker`, `GroupRecorder`, `GuestStalls`), the end of every pass when the server stops (`GuestPassesOnStop`), and the notices to the rooms server (`EndNotices`, signed with `NoticeKey`). |
+| `Requests/` | Series requests: the rules (`RequestService`, `RequestGate`, `ParentalRules`), what is saved (`SavedState`, `RequestStore`, `RequestConfigService`), TMDB (`TmdbClient`, `RequestCatalogue`) and Sonarr (`SonarrClient`) behind one careful HTTP client (`OutsideJson`), sending (`SendWorker`, `SendService`), arriving (`Reconciler`, `ReconcileService`, `JellyfinRequestLibrary`) and what is told to whom (`RequestDesk`). |
 | `tests/` | The tests ([Testing](#testing)). |
 | `Jellyfin.Plugin.KasuVideoCompanion.csproj` | The project; its `<Version>` is the plugin's version. |
 | `build.yaml` | What jprm (Jellyfin's plugin repository tool) needs to package it: name, id, version, `targetAbi`, the catalog's texts and this version's changelog. |
@@ -366,6 +454,17 @@ out). CI runs it on every push to `main`.
   On 12.1.0, the companion loaded, and a pass's end sent a notice within 0.1 s that verified
   against the key it published.
 
+- **Series requests** (2026-11-30 and 12-01), on throwaway 10.11.11 and 12.1.0 with a throwaway
+  Sonarr 4.0.20 and the real TMDB, 215 checks each. Settings, keys and parental control: every route
+  as anonymous, member, guest, administrator and API key; the keys in no answer and no log, not in or
+  through the plugin's settings, gone when uninstalled; a spoilt file, a restart. Sending, through a
+  proxy that lost answers, swallowed adds and refused the key, with Sonarr stopped and Jellyfin killed in
+  the middle of an add: no series was added twice. Arriving, with folders shared with Sonarr: a part at
+  a time, double episodes, a library some can't see, limits set and lifted, a series taken out of
+  Sonarr, a deleted user. And the package as jprm 1.1.0 builds it, over a released 0.2.0 that was set up, back to
+  that 0.2.0, and up again (29 checks each): every setting, key and file was kept. Not checked: a
+  download through an indexer, Sonarr 5, and a large library's speed.
+
 ## Security
 
 Everything needs a signed-in user, except the notice key (public by design: the rooms Worker
@@ -382,6 +481,16 @@ anything about the plugins themselves or the settings, `[Authorize(Policy =
 Policies.RequiresElevation)]`; the three anonymous routes, `[AllowAnonymous]`. The notices'
 private key never leaves the companion's folder; the rooms server's check, which sends a request
 to an address it's given, is for administrators only.
+
+**Series requests** talk to two other servers, with keys that can do harm. Sonarr's key has no limits:
+whoever holds it can change or delete anything in that Sonarr. So it and TMDB's token are in a file that
+only Jellyfin's user may read, outside the plugin's settings (Jellyfin hands those to administrators and
+API keys, and takes them back changed); they go in a header, to their own address and nowhere else: no
+redirect is followed, another address never gets the saved key, and a check takes an address and a key
+together or neither. Nothing another server answered is passed on or logged. Its answers are read as
+JSON only, 2 MB at most, unpacked, within 8 seconds (25 for an add), and every value is checked. The
+address may be on the server's own network, where Sonarr usually is: only an administrator who is a
+user (never an API key) sets it. Guests are refused by the guard and by the rules.
 
 KasuVideo's penetration test of guest passes (its `docs/GUEST_PASSES.md`, "Penetration test
 (G8)") attacked all of this on 10.11.11 and 12.1.0; its findings are fixed here. Two things it

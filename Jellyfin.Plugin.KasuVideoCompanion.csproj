@@ -3,7 +3,8 @@
   <!--
     The KasuVideo companion: a Jellyfin plugin that tells KasuVideo what other plugins add to it
     (their manifests, for every signed-in user) and, for administrators, which of Jellyfin's
-    interfaces each plugin implements; keeps Watch together's settings; and runs guest passes.
+    interfaces each plugin implements; keeps Watch together's settings; runs guest passes; and
+    takes series requests.
     Built for Jellyfin 10.11 (.NET 9); see README.md.
   -->
   <PropertyGroup>
@@ -12,7 +13,7 @@
     <AssemblyName>Jellyfin.Plugin.KasuVideoCompanion</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.2.0.0</Version>
+    <Version>0.3.0.0</Version>
     <Authors>WaterBlueNewWorld</Authors>
     <Copyright>Copyright (C) 2026 WaterBlueNewWorld</Copyright>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>

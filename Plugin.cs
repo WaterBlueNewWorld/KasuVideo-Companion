@@ -42,7 +42,7 @@ public class Plugin : BasePlugin<PluginConfiguration>
 
     /// <inheritdoc />
     public override string Description =>
-        "KasuVideo's side of the server: what other plugins add to KasuVideo, Watch together's settings, and guest passes.";
+        "KasuVideo's side of the server: what other plugins add to KasuVideo, Watch together's settings, guest passes, and series requests.";
 
     /// <summary>
     /// Uninstalling ends every guest pass, which deletes every guest's account: without the
