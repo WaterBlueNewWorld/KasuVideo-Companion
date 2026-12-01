@@ -40,7 +40,7 @@ public abstract class RequestControllerBase : ControllerBase
         "off" or "no-user" or "guest-not-allowed" or "not-admin" => StatusCodes.Status403Forbidden,
         "bad-seasons" or "bad-options" or "bad-query" or "bad-page" or "bad-check" => StatusCodes.Status400BadRequest,
         "not-found" => StatusCodes.Status404NotFound,
-        "already-requested" or "too-many" or "state" or "changed" or "requester-gone" => StatusCodes.Status409Conflict,
+        "already-requested" or "already-available" or "too-many" or "state" or "changed" or "requester-gone" => StatusCodes.Status409Conflict,
         "not-requestable" => StatusCodes.Status422UnprocessableEntity,
         "tmdb-unavailable" or "sonarr-unavailable" => StatusCodes.Status424FailedDependency,
         "too-many-requests" => StatusCodes.Status429TooManyRequests,

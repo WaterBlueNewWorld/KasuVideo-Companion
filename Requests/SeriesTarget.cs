@@ -41,7 +41,31 @@ public sealed record LookedUpSeries(int TvdbId, string Title, int Year, IReadOnl
 /// <param name="ProfileId">Its quality profile.</param>
 /// <param name="Type">What kind it is, if that is known here.</param>
 /// <param name="MonitoredSeasons">The seasons it looks for, ascending.</param>
-public sealed record TargetSeries(int Id, int ProfileId, SeriesType? Type, IReadOnlyList<int> MonitoredSeasons);
+public sealed record TargetSeries(int Id, int ProfileId, SeriesType? Type, IReadOnlyList<int> MonitoredSeasons)
+{
+    /// <summary>Gets how far it is, by season.</summary>
+    public IReadOnlyDictionary<int, SeasonProgress> Progress { get; init; } = new Dictionary<int, SeasonProgress>();
+}
+
+/// <summary>How far the target is with a season.</summary>
+/// <param name="Files">How many of its episodes it has (a file with two counts as two).</param>
+/// <param name="Aired">How many it looks for that have aired, and what it has besides.</param>
+/// <param name="MoreToCome">Whether an episode it looks for is yet to air.</param>
+public sealed record SeasonProgress(int Files, int Aired, bool MoreToCome)
+{
+    /// <summary>Nothing.</summary>
+    public static readonly SeasonProgress Nothing = new(0, 0, false);
+}
+
+/// <summary>What the target is downloading of a series.</summary>
+/// <param name="Seasons">The seasons, each once.</param>
+public sealed record TargetDownloads(IReadOnlyList<int> Seasons)
+{
+    /// <summary>Whether it downloads something of a season that passes.</summary>
+    /// <param name="wanted">Which seasons count.</param>
+    /// <returns>True when it does.</returns>
+    public bool Any(Func<int, bool> wanted) => Seasons.Any(wanted);
+}
 
 /// <summary>What a request can be approved with.</summary>
 /// <param name="Profiles">The quality profiles.</param>
@@ -101,6 +125,13 @@ public interface ISeriesTarget
     /// <param name="cancellationToken">Stops it, which leaves it unclear.</param>
     /// <returns>What became of it, and the target's own id for it when it was added.</returns>
     Task<(AddReply Reply, int? SeriesId)> AddAsync(RequestConfig to, SeriesRequest request, LookedUpSeries series, CancellationToken cancellationToken);
+
+    /// <summary>What the target is downloading of a series it has.</summary>
+    /// <param name="to">The target.</param>
+    /// <param name="seriesId">The target's own id for it.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns>The seasons.</returns>
+    Task<TargetAnswer<TargetDownloads>> DownloadingAsync(RequestConfig to, int seriesId, CancellationToken cancellationToken);
 
     /// <summary>What a request can be approved with.</summary>
     /// <param name="to">The target.</param>

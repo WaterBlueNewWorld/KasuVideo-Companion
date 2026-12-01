@@ -22,7 +22,7 @@ public sealed class RequestSonarrTests : IDisposable
 
     private SonarrClient Client(FakeServer server, double seconds = 5)
     {
-        var client = new SonarrClient(new OutsideJson(TimeSpan.FromSeconds(seconds)), new OutsideJson(TimeSpan.FromSeconds(seconds), freshConnections: true));
+        var client = new SonarrClient(FakeServer.Outside(seconds), FakeServer.Outside(seconds, true));
         _used.Add(client);
         _used.Add(server);
         _config = new RequestConfig { SonarrUrl = server.Address.AbsoluteUri.Replace("/3/", string.Empty, StringComparison.Ordinal) + "/base", SonarrKey = Key };
@@ -160,6 +160,48 @@ public sealed class RequestSonarrTests : IDisposable
         Assert.Equal(TargetReply.Unavailable, (await client.LookupAsync(_config, 100, CancellationToken.None)).Reply);
         Assert.Equal(TargetReply.Unavailable, (await client.ChoicesAsync(_config, CancellationToken.None)).Reply);
         Assert.Equal(TargetReply.NotOne, await client.CheckAsync(_config.SonarrUrl!, Key, CancellationToken.None));
+    }
+
+    // --- How far it is ------------------------------------------------------------------
+    [Fact]
+    public async Task HowFarItIsIsReadBySeason()
+    {
+        // As a Sonarr 4.0.20 answers: a season with a double file, one still airing, one without anything.
+        var answer = await Find("[{\"id\":3,\"tvdbId\":100,\"qualityProfileId\":4,\"seasons\":["
+            + "{\"seasonNumber\":1,\"monitored\":true,\"statistics\":{\"previousAiring\":\"2018-12-30T13:00:00Z\",\"episodeFileCount\":3,\"episodeCount\":12,\"totalEpisodeCount\":12,\"percentOfEpisodes\":25.0}},"
+            + "{\"seasonNumber\":38,\"monitored\":true,\"statistics\":{\"nextAiring\":\"2026-12-07T01:00:00Z\",\"episodeFileCount\":9,\"episodeCount\":9,\"totalEpisodeCount\":15}},"
+            + "{\"seasonNumber\":0,\"monitored\":false},"
+            + "{\"seasonNumber\":2,\"monitored\":false,\"statistics\":{\"nextAiring\":null,\"episodeFileCount\":1,\"episodeCount\":1}},"
+            + "{\"seasonNumber\":3,\"monitored\":false,\"statistics\":{\"episodeFileCount\":-1,\"episodeCount\":1}},"
+            + "{\"seasonNumber\":4,\"monitored\":false,\"statistics\":{\"episodeFileCount\":1}},"
+            + "{\"seasonNumber\":5,\"monitored\":false,\"statistics\":null}]}]");
+        var progress = answer.Value!.Progress;
+        Assert.Equal(new SeasonProgress(3, 12, false), progress[1]);
+        Assert.Equal(new SeasonProgress(9, 9, true), progress[38]);
+        Assert.Equal(new SeasonProgress(1, 1, false), progress[2]);
+        Assert.All(new[] { 0, 3, 4, 5 }, s => Assert.Equal(SeasonProgress.Nothing, progress[s]));
+    }
+
+    [Fact]
+    public async Task WhatItDownloadsIsReadBySeason()
+    {
+        var server = new FakeServer(_ => FakeServer.Json("[{\"seriesId\":3,\"seasonNumber\":2,\"trackedDownloadState\":\"downloading\"},{\"seriesId\":3,\"seasonNumber\":2},{\"seriesId\":3,\"seasonNumber\":1},{\"seriesId\":4,\"seasonNumber\":9},{\"seriesId\":3},{},null]"));
+        var client = Client(server);
+        var answer = await client.DownloadingAsync(_config, 3, CancellationToken.None);
+        Assert.Equal("1 2", string.Join(' ', answer.Value!.Seasons));
+        Assert.Equal("/base/api/v3/queue/details?seriesId=3", Assert.Single(server.Paths));
+        Assert.True(answer.Value.Any(s => s == 2));
+        Assert.False(answer.Value.Any(s => s == 9));
+    }
+
+    [Theory]
+    [InlineData(200, "{}", TargetReply.Unavailable)]
+    [InlineData(500, "[]", TargetReply.Unavailable)]
+    [InlineData(401, "[]", TargetReply.Refused)]
+    public async Task DownloadsThatCantBeHadAreNone(int status, string body, TargetReply reply)
+    {
+        var answer = await Client(_ => FakeServer.Json(body, status)).DownloadingAsync(_config, 3, CancellationToken.None);
+        Assert.Equal((reply, null), (answer.Reply, answer.Value));
     }
 
     // --- Looking it up -----------------------------------------------------------------
@@ -367,6 +409,9 @@ public sealed class RequestDeskTests : IDisposable
     private static readonly Guid Child = Guid.Parse("77777777-7777-7777-7777-777777777777");
     private readonly RequestWorld _world = new();
     private readonly FakeTarget _target;
+    private readonly FakeLibrary _library = new();
+    private readonly Dictionary<Guid, RequestProgress> _progress = [];
+    private int _looked;
     private readonly FakeServer _server;
     private readonly TmdbClient _tmdb;
     private RequestConfig _config = new() { Target = Guid.NewGuid() };
@@ -383,7 +428,7 @@ public sealed class RequestDeskTests : IDisposable
         _server = new FakeServer(h => FakeServer.Json(
             $"{{\"id\":5,\"name\":\"Elf on TMDB\",\"adult\":false,\"external_ids\":{_ids},\"content_ratings\":{{\"results\":[{{\"iso_3166_1\":\"US\",\"rating\":\"{_rating}\"}}]}}}}",
             _status));
-        _tmdb = new TmdbClient(new OutsideJson(TimeSpan.FromSeconds(5)), () => "a.b.c", _world.Clock, _server.Address);
+        _tmdb = new TmdbClient(FakeServer.Outside(5), () => "a.b.c", _world.Clock, _server.Address);
         Desk = Open();
     }
 
@@ -401,6 +446,9 @@ public sealed class RequestDeskTests : IDisposable
         _target,
         () => _config,
         _world.People,
+        _library,
+        id => _progress.GetValueOrDefault(id),
+        () => _looked++,
         _world.Clock);
 
     private Task<RequestResult<TitleView>> Title(Guid who) => Desk.TitleAsync(who, 5, "en", CancellationToken.None);
@@ -570,9 +618,17 @@ public sealed class RequestDeskTests : IDisposable
         await Title(Mika);
         _config = _config with { Target = Guid.NewGuid() };
         using var left = new CancellationTokenSource();
-        _target.Before = _ => left.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Desk.TitleAsync(Mika, 5, "en", left.Token).WaitAsync(TimeSpan.FromSeconds(5)));
+        using var answered = new ManualResetEventSlim();
+
+        // The target answers only once the caller has left.
+        _target.Before = _ =>
+        {
+            left.Cancel();
+            answered.Wait(TimeSpan.FromSeconds(5));
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Desk.TitleAsync(Mika, 5, "en", left.Token).WaitAsync(TimeSpan.FromSeconds(4)));
         _target.Before = _ => { };
+        answered.Set();
         Assert.True((await Title(Rin)).Ok);
         Assert.Equal(2, _target.Calls.Count);
     }
@@ -580,43 +636,130 @@ public sealed class RequestDeskTests : IDisposable
     [Fact]
     public async Task SettingsThatCantBeReadAreSaidToBe()
     {
-        var desk = new RequestDesk(new RequestCatalogue(_tmdb, new RequestGate(_world.People), new FakeScale(), () => _world.Settings), _world.Service, _target, () => throw new RequestStoreException("no"), _world.People, _world.Clock);
+        var desk = new RequestDesk(new RequestCatalogue(_tmdb, new RequestGate(_world.People), new FakeScale(), () => _world.Settings), _world.Service, _target, () => throw new RequestStoreException("no"), _world.People, _library, _ => null, () => { }, _world.Clock);
         Assert.Equal(RequestError.StoreUnavailable, (await desk.TitleAsync(Mika, 5, "en", CancellationToken.None)).Error);
         Assert.Equal(RequestError.StoreUnavailable, (await desk.CreateAsync(Mika, 5, [1], CancellationToken.None)).Error);
     }
 
     // --- What each side sees ---------------------------------------------------------
     [Fact]
-    public void ARequesterIsToldFewWordsAndNothingOfTheTarget()
-    {
+    public void ARequesterIsToldFewThingsAndNothingOfTheTarget() =>
         Assert.Equal(
-            ["ChangedAt", "CreatedAt", "DeclineReason", "Id", "Seasons", "State", "Title", "TmdbId", "Year"],
+            ["ChangedAt", "CreatedAt", "DeclineReason", "Id", "ItemId", "Seasons", "State", "Title", "TmdbId", "Year"],
             typeof(MyRequest).GetProperties().Select(p => p.Name).Where(n => n != "EqualityContract").Order());
-        var words = new Dictionary<RequestState, string>
-        {
-            [RequestState.Pending] = "pending", [RequestState.Declined] = "declined", [RequestState.Cancelled] = "cancelled",
-            [RequestState.Completed] = "completed", [RequestState.Gone] = "gone",
-        };
+
+    [Fact]
+    public void ADeclinedOneSaysWhyAndWhen()
+    {
+        var other = _world.Make(Rin);
+        _world.Clock.Advance(TimeSpan.FromHours(1));
+        _world.Ok(_world.Service.Decline(Admin, other.Id, 1, "why not"));
+        var told = Desk.Mine(Rin).Value!.Single();
+        Assert.Equal((_world.Clock.Now, "why not", "declined"), (told.ChangedAt, told.DeclineReason, told.State));
+    }
+
+    // --- What is there already ----------------------------------------------------------
+    [Fact]
+    public async Task WhatTheCallerCanSeeIsThereAndCantBeAskedFor()
+    {
+        var there = _library.Put(100, (1, 1));
+        var title = (await Title(Mika)).Value!;
+        Assert.Equal((false, there.Id, "TV-MA"), (title.Requestable, title.InLibrary, title.Rating));
+        Assert.Empty(title.Seasons);
+        Assert.Equal(RequestError.AlreadyAvailable, (await Create(Mika, 1)).Error);
+        Assert.Equal(RequestError.AlreadyAvailable, (await Create(Mika, 2)).Error);
+        Assert.Empty(_world.Store.All());
+
+        // Also while the target can't be asked.
+        _target.LookupFails = TargetReply.Unavailable;
+        Assert.Equal(there.Id, (await Title(Mika)).Value!.InLibrary);
+    }
+
+    [Fact]
+    public async Task WhatTheCallerCantSeeLooksAsIfItWerentThere()
+    {
+        var before = (await Title(Mika)).Value!;
+        var there = _library.Put(100, (1, 1));
+        _library.Hide(Mika, there);
+        var after = (await Title(Mika)).Value!;
+        Assert.Equal(before with { Seasons = [] }, after with { Seasons = [] });
+        Assert.Equal(before.Seasons, after.Seasons);
+        Assert.Equal("pending", (await Create(Mika, 1)).Value!.State);
+        Assert.Equal(RequestError.AlreadyAvailable, (await Create(Rin, 1)).Error);
+    }
+
+    [Fact]
+    public async Task AFolderWithoutEpisodesIsntThere()
+    {
+        _library.Put(100);
+        Assert.True((await Title(Mika)).Value!.Requestable);
+        Assert.True((await Create(Mika, 1)).Ok);
+    }
+
+    [Fact]
+    public async Task WhatIsThereIsStillShownWithTheCallersOwnRequest()
+    {
+        var made = (await Create(Mika, 1)).Value!;
+        _library.Put(100, (1, 1));
+        Assert.Equal(made.Id, (await Title(Mika)).Value!.Mine!.Id);
+    }
+
+    [Fact]
+    public void ARequesterSeesWhatTheyCanSee()
+    {
+        var mine = _world.Reach(RequestState.Sent);
+        _progress[mine.Id] = new RequestProgress(true, 0, 12, false, false, false);
+        Assert.Equal(("downloading", null), (Desk.Mine(Mika).Value![0].State, Desk.Mine(Mika).Value![0].ItemId));
+        var there = _library.Put(100, (1, 1));
+        Assert.Equal(("partly-available", there.Id), (Desk.Mine(Mika).Value![0].State, Desk.Mine(Mika).Value![0].ItemId));
+        _world.Service.Complete(mine.Id);
+        Assert.Equal(("completed", there.Id), (Desk.Mine(Mika).Value![0].State, Desk.Mine(Mika).Value![0].ItemId));
+        _library.Hide(Mika, there);
+        Assert.Equal(("approved", null), (Desk.Mine(Mika).Value![0].State, Desk.Mine(Mika).Value![0].ItemId));
+    }
+
+    [Fact]
+    public void TheLibraryIsAskedOnlyAboutWhatCouldBeThere()
+    {
         foreach (var state in Enum.GetValues<RequestState>())
         {
-            var world = new RequestWorld();
-            Assert.Equal(words.GetValueOrDefault(state, "approved"), MyRequest.Of(world.Reach(state)).State);
+            var test = new RequestDeskTests();
+            test._world.Reach(state);
+            test.Desk.Mine(Mika);
+            Assert.Equal(state is RequestState.Sent or RequestState.Linked or RequestState.Completed ? 1 : 0, test._library.Finds);
+            test.Dispose();
         }
     }
 
     [Fact]
-    public void AnOpenRequestDoesntTellWhenSomethingBecameOfIt()
+    public void TheQueueSaysWhatIsThereAndWhoSeesIt()
     {
-        // Else the time would give away that the target had the series.
         var request = _world.Make(Mika);
-        _world.Clock.Advance(TimeSpan.FromHours(1));
-        _world.Approve(request);
-        Assert.Equal(request.CreatedAt, MyRequest.Of(_world.Get(request.Id)).ChangedAt);
-        var other = _world.Make(Rin);
-        _world.Clock.Advance(TimeSpan.FromHours(1));
-        _world.Ok(_world.Service.Decline(Admin, other.Id, 1, "why not"));
-        var told = MyRequest.Of(_world.Get(other.Id));
-        Assert.Equal((_world.Clock.Now, "why not"), (told.ChangedAt, told.DeclineReason));
+        _progress[request.Id] = new RequestProgress(true, 1, 2, true, true, true);
+        QueuedRequest Row() => Desk.Queue(Admin, false, 0, 10).Value!.Requests[0];
+        Assert.Equal((false, false, _progress[request.Id]), (Row().InLibrary, Row().RequesterSees, Row().Progress));
+        var other = _library.Put(100, (2, 5));
+        Assert.Equal((false, false), (Row().InLibrary, Row().RequesterSees));
+        var there = _library.Put(100, (1, 1));
+        Assert.Equal((true, true), (Row().InLibrary, Row().RequesterSees));
+        _library.Hide(Mika, there);
+        Assert.Equal((true, false), (Row().InLibrary, Row().RequesterSees));
+        _library.Hide(Mika, other);
+        Assert.Equal((true, false), (Row().InLibrary, Row().RequesterSees));
+    }
+
+    [Fact]
+    public async Task LookingIsTold()
+    {
+        Desk.Mine(Mika);
+        Assert.Equal(1, _looked);
+        Desk.Queue(Admin, false, 0, 10);
+        Assert.Equal(2, _looked);
+        Desk.Mine(Guest);
+        Desk.Queue(Mika, false, 0, 10);
+        Desk.Queue(Admin, false, -1, 10);
+        await Title(Mika);
+        Assert.Equal(2, _looked);
     }
 
     [Fact]

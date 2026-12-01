@@ -35,6 +35,8 @@ public sealed class SendWorker
     private readonly object _lock = new();
     private DateTimeOffset _pausedUntil;
     private TimeSpan _pause;
+    private int _resumed;
+    private int _resumedBefore;
 
     /// <summary>Creates the worker.</summary>
     /// <param name="requests">The requests.</param>
@@ -58,6 +60,7 @@ public sealed class SendWorker
         {
             _pausedUntil = default;
             _pause = default;
+            _resumed++;
         }
     }
 
@@ -70,6 +73,11 @@ public sealed class SendWorker
     /// <exception cref="RequestStoreException">Something couldn't be read or saved.</exception>
     public async Task<bool> StepAsync(CancellationToken cancellationToken)
     {
+        lock (_lock)
+        {
+            _resumedBefore = _resumed;
+        }
+
         var config = _config();
         foreach (var request in _requests.InFlight())
         {
@@ -263,6 +271,12 @@ public sealed class SendWorker
     {
         lock (_lock)
         {
+            // What failed was asked with settings that aren't these any more.
+            if (_resumed != _resumedBefore)
+            {
+                return;
+            }
+
             _pause = _pause == default ? FirstPause : _pause * 2 < LongestPause ? _pause * 2 : LongestPause;
             _pausedUntil = _clock.GetUtcNow() + _pause;
         }

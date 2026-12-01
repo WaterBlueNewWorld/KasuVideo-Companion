@@ -70,7 +70,7 @@ public sealed class SonarrClient : ISeriesTarget, IDisposable
         foreach (var json in list.EnumerateArray().Where(j => Number(j, "tvdbId") == tvdbId))
         {
             return Number(json, "id") is > 0 and var id && Number(json, "qualityProfileId") is { } profile && Seasons(json, true) is { } monitored
-                ? new TargetAnswer<TargetSeries>(TargetReply.Ok, new TargetSeries(id, profile, TypeOf(Text(json, "seriesType")), monitored))
+                ? new TargetAnswer<TargetSeries>(TargetReply.Ok, new TargetSeries(id, profile, TypeOf(Text(json, "seriesType")), monitored) { Progress = Progress(json) })
                 : new TargetAnswer<TargetSeries>(TargetReply.Unavailable, null);
         }
 
@@ -112,6 +112,21 @@ public sealed class SonarrClient : ISeriesTarget, IDisposable
             { Status: 401 or 403 or 404 or 405 or 429 } => (AddReply.NotAsked, null),
             _ => (AddReply.Unclear, null),
         };
+    }
+
+    /// <inheritdoc />
+    public async Task<TargetAnswer<TargetDownloads>> DownloadingAsync(RequestConfig to, int seriesId, CancellationToken cancellationToken)
+    {
+        var answer = await GetAsync(to.SonarrUrl, to.SonarrKey, string.Create(CultureInfo.InvariantCulture, $"queue/details?seriesId={seriesId}"), cancellationToken).ConfigureAwait(false);
+        return answer is { Status: 200, Json: { ValueKind: JsonValueKind.Array } list }
+            ? new TargetAnswer<TargetDownloads>(TargetReply.Ok, new TargetDownloads(list.EnumerateArray()
+                .Where(j => Number(j, "seriesId") == seriesId)
+                .Select(j => Number(j, "seasonNumber"))
+                .OfType<int>()
+                .Distinct()
+                .Order()
+                .ToArray()))
+            : new TargetAnswer<TargetDownloads>(Why(answer), null);
     }
 
     /// <inheritdoc />
@@ -177,6 +192,23 @@ public sealed class SonarrClient : ISeriesTarget, IDisposable
         return seasons.Any(s => s.Number is null or < 0 || s.Monitored is null)
             ? null
             : seasons.Where(s => !monitoredOnly || s.Monitored == true).Select(s => s.Number!.Value).Distinct().Order().ToArray();
+    }
+
+    private static Dictionary<int, SeasonProgress> Progress(JsonElement json)
+    {
+        var progress = new Dictionary<int, SeasonProgress>();
+        foreach (var season in json.GetProperty("seasons").EnumerateArray())
+        {
+            // Without numbers nothing is known to be there.
+            progress[Number(season, "seasonNumber")!.Value] =
+                season.TryGetProperty("statistics", out var statistics)
+                && Number(statistics, "episodeFileCount") is >= 0 and var files
+                && Number(statistics, "episodeCount") is >= 0 and var aired
+                    ? new SeasonProgress(files, aired, statistics.TryGetProperty("nextAiring", out var next) && next.ValueKind != JsonValueKind.Null)
+                    : SeasonProgress.Nothing;
+        }
+
+        return progress;
     }
 
     private static string NameOf(SeriesType type) => type switch

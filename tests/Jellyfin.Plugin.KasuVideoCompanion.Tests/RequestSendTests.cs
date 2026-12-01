@@ -40,6 +40,11 @@ public sealed class FakeTarget : ISeriesTarget
 
     public TargetReply? LookupFails { get; set; }
 
+    /// <summary>The seasons being downloaded, by the target's own id of the series.</summary>
+    public Dictionary<int, int[]> Downloads { get; } = [];
+
+    public TargetReply? DownloadsFail { get; set; }
+
     /// <summary>What an add answers, whatever became of it.</summary>
     public AddReply? AddSays { get; set; }
 
@@ -88,6 +93,10 @@ public sealed class FakeTarget : ISeriesTarget
 
         return (AddSays ?? AddReply.Added, AddSays is null ? made.Id : null);
     });
+
+    public Task<TargetAnswer<TargetDownloads>> DownloadingAsync(RequestConfig to, int seriesId, CancellationToken cancellationToken) => Do("downloading", seriesId, () =>
+        DownloadsFail is { } fails ? new TargetAnswer<TargetDownloads>(fails, null)
+        : new TargetAnswer<TargetDownloads>(TargetReply.Ok, new TargetDownloads(Downloads.GetValueOrDefault(seriesId) ?? [])));
 
     public Task<TargetAnswer<TargetChoices>> ChoicesAsync(RequestConfig to, CancellationToken cancellationToken) =>
         Task.FromResult(FindFails is { } fails ? new TargetAnswer<TargetChoices>(fails, null) : new TargetAnswer<TargetChoices>(TargetReply.Ok, new TargetChoices([new(4, "HD")], [new("/tv", true)])));
@@ -637,6 +646,31 @@ public class RequestSendTests
         _worker.Resume();
         Assert.True(await Step());
         Is(request, RequestState.Sent);
+    }
+
+    [Fact]
+    public async Task WhatFailsWithTheOldSettingsDoesntHoldUpTheNew()
+    {
+        // They are saved while the target is being asked.
+        var request = Approved();
+        _target.FindFails = TargetReply.Refused;
+        _target.Before = _ => _worker.Resume();
+        await Step();
+        _target.Before = _ => { };
+        _target.FindFails = null;
+        Assert.True(await Step());
+        Is(request, RequestState.Sent);
+    }
+
+    [Fact]
+    public async Task WhatFailsWithTheNewSettingsIsWaitedForAsBefore()
+    {
+        Approved();
+        _worker.Resume();
+        _target.FindFails = TargetReply.Refused;
+        await Step();
+        _target.FindFails = null;
+        Assert.False(await Step());
     }
 
     [Fact]

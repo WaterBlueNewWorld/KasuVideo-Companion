@@ -130,8 +130,22 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
                 services.GetRequiredService<ISeriesTarget>(),
                 config.Current,
                 services.GetRequiredService<IRequestPeople>(),
+                services.GetRequiredService<IRequestLibrary>(),
+                services.GetRequiredService<Reconciler>().ProgressOf,
+                services.GetRequiredService<ReconcileClock>().Ask,
                 TimeProvider.System);
         });
+        serviceCollection.AddSingleton<IRequestLibrary, JellyfinRequestLibrary>();
+        serviceCollection.AddSingleton(_ => new ReconcileClock(TimeProvider.System));
+        serviceCollection.AddSingleton<Reconciler>(services => new Reconciler(
+            services.GetRequiredService<RequestService>(),
+            services.GetRequiredService<RequestGate>(),
+            services.GetRequiredService<RequestConfigService>().Current,
+            services.GetRequiredService<ISeriesTarget>(),
+            services.GetRequiredService<IRequestLibrary>(),
+            TimeProvider.System,
+            services.GetRequiredService<ILogger<Reconciler>>()));
+        serviceCollection.AddHostedService<ReconcileService>();
         serviceCollection.AddSingleton<SendWorker>(services => new SendWorker(
             services.GetRequiredService<RequestService>(),
             services.GetRequiredService<RequestConfigService>().Current,

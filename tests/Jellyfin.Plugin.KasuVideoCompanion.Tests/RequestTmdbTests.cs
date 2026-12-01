@@ -26,7 +26,7 @@ public sealed class RequestTmdbTests : IDisposable
 
     private TmdbClient Client(FakeServer server, double seconds = 5)
     {
-        var client = new TmdbClient(new OutsideJson(TimeSpan.FromSeconds(seconds)), () => _token, _clock, server.Address);
+        var client = new TmdbClient(FakeServer.Outside(seconds), () => _token, _clock, server.Address);
         _used.Add(client);
         _used.Add(server);
         return client;

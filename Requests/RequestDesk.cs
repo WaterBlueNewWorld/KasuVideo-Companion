@@ -8,8 +8,9 @@ namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
 /// <param name="Requestable">Whether it can be asked for: TMDB knows its TVDB id, and the target knows that.</param>
 /// <param name="Seasons">The seasons that can be, as the target numbers them; 0 is the specials.</param>
 /// <param name="Rating">Its US rating, as TMDB has it.</param>
+/// <param name="InLibrary">The series' item, when the caller can see it in a library: it can't be asked for then.</param>
 /// <param name="Mine">The caller's own open request for it, if they have one.</param>
-public sealed record TitleView(TmdbSeries Series, bool Requestable, IReadOnlyList<int> Seasons, string? Rating, MyRequest? Mine);
+public sealed record TitleView(TmdbSeries Series, bool Requestable, IReadOnlyList<int> Seasons, string? Rating, Guid? InLibrary, MyRequest? Mine);
 
 /// <summary>
 /// A request as the one who made it sees it. Where it is, is told in few words: whether the target
@@ -21,10 +22,14 @@ public sealed record TitleView(TmdbSeries Series, bool Requestable, IReadOnlyLis
 /// <param name="Title">Its title.</param>
 /// <param name="Year">Its first year, or 0.</param>
 /// <param name="Seasons">The seasons asked for.</param>
-/// <param name="State"><c>pending</c>, <c>approved</c>, <c>declined</c>, <c>cancelled</c>, <c>completed</c> or <c>gone</c>.</param>
+/// <param name="State">
+/// <c>pending</c>, <c>approved</c>, <c>downloading</c>, <c>partly-available</c>, <c>completed</c>,
+/// <c>declined</c>, <c>cancelled</c> or <c>gone</c>.
+/// </param>
 /// <param name="DeclineReason">Why it was declined, if an administrator said.</param>
 /// <param name="CreatedAt">When it was made.</param>
 /// <param name="ChangedAt">When what is told here last changed, as far as it is known: when it was made or ended.</param>
+/// <param name="ItemId">The series' item, once they can see some of it.</param>
 public sealed record MyRequest(
     Guid Id,
     int TmdbId,
@@ -34,31 +39,45 @@ public sealed record MyRequest(
     string State,
     string? DeclineReason,
     DateTime CreatedAt,
-    DateTime ChangedAt)
+    DateTime ChangedAt,
+    Guid? ItemId)
 {
-    /// <summary><paramref name="request"/> as its requester sees it.</summary>
+    /// <summary>
+    /// <paramref name="request"/> as its requester sees it. That it is there, in part or in all, is
+    /// told only of what they can see; till then it is approved, also when it was completed for
+    /// everyone else. That it is being downloaded is told only of what was sent for them.
+    /// </summary>
     /// <param name="request">The request.</param>
+    /// <param name="seen">What they can see of it in the libraries.</param>
+    /// <param name="progress">How far it is.</param>
     /// <returns>What they see.</returns>
-    public static MyRequest Of(SeriesRequest request) => new(
-        request.Id,
-        request.TmdbId,
-        request.Title,
-        request.Year,
-        request.Seasons,
-        request.State switch
+    public static MyRequest Of(SeriesRequest request, SeenSeries? seen, RequestProgress? progress)
+    {
+        var some = seen is not null && request.Seasons.Any(seen.Seasons.Contains);
+        var state = request.State switch
         {
             RequestState.Pending => "pending",
             RequestState.Declined => "declined",
             RequestState.Cancelled => "cancelled",
-            RequestState.Completed => "completed",
             RequestState.Gone => "gone",
+            RequestState.Completed when some => "completed",
+            RequestState.Sent or RequestState.Linked when some => "partly-available",
+            RequestState.Sent when progress is { Downloading: true } => "downloading",
             _ => "approved",
-        },
-        request.DeclineReason,
-        request.CreatedAt,
-        request.IsOpen() ? request.CreatedAt : request.ChangedAt);
+        };
+        return new MyRequest(
+            request.Id,
+            request.TmdbId,
+            request.Title,
+            request.Year,
+            request.Seasons,
+            state,
+            request.DeclineReason,
+            request.CreatedAt,
+            state is "declined" or "cancelled" or "gone" or "completed" ? request.ChangedAt : request.CreatedAt,
+            some ? seen!.ItemId : null);
+    }
 }
-
 /// <summary>A request as administrators see it.</summary>
 /// <param name="Id">The request.</param>
 /// <param name="Revision">Its revision, to decide with.</param>
@@ -78,6 +97,9 @@ public sealed record MyRequest(
 /// <param name="DeclineReason">Why it was declined.</param>
 /// <param name="CreatedAt">When it was made.</param>
 /// <param name="ChangedAt">When it last changed.</param>
+/// <param name="InLibrary">Whether some of its seasons are in a library, whoever can see them.</param>
+/// <param name="RequesterSees">Whether the one who asked can see some of them.</param>
+/// <param name="Progress">How far it is, while it waits for its episodes.</param>
 public sealed record QueuedRequest(
     Guid Id,
     int Revision,
@@ -96,7 +118,10 @@ public sealed record QueuedRequest(
     string? DecidedByName,
     string? DeclineReason,
     DateTime CreatedAt,
-    DateTime ChangedAt);
+    DateTime ChangedAt,
+    bool InLibrary,
+    bool RequesterSees,
+    RequestProgress? Progress);
 
 /// <summary>A page of the administrators' queue.</summary>
 /// <param name="Total">How many there are in all.</param>
@@ -118,6 +143,9 @@ public sealed class RequestDesk
     private readonly ISeriesTarget _target;
     private readonly Func<RequestConfig> _config;
     private readonly IRequestPeople _people;
+    private readonly IRequestLibrary _library;
+    private readonly Func<Guid, RequestProgress?> _progress;
+    private readonly Action _looked;
     private readonly FreshCache<TargetAnswer<LookedUpSeries>> _lookups;
 
     /// <summary>Creates the desk.</summary>
@@ -126,6 +154,9 @@ public sealed class RequestDesk
     /// <param name="target">Where they go.</param>
     /// <param name="config">The settings, keys included.</param>
     /// <param name="people">Who's who.</param>
+    /// <param name="library">The libraries.</param>
+    /// <param name="progress">How far a request is.</param>
+    /// <param name="looked">Told when someone looks at their requests, or at the queue.</param>
     /// <param name="clock">The time.</param>
     public RequestDesk(
         RequestCatalogue catalogue,
@@ -133,6 +164,9 @@ public sealed class RequestDesk
         ISeriesTarget target,
         Func<RequestConfig> config,
         IRequestPeople people,
+        IRequestLibrary library,
+        Func<Guid, RequestProgress?> progress,
+        Action looked,
         TimeProvider clock)
     {
         _catalogue = catalogue;
@@ -140,6 +174,9 @@ public sealed class RequestDesk
         _target = target;
         _config = config;
         _people = people;
+        _library = library;
+        _progress = progress;
+        _looked = looked;
         _lookups = new FreshCache<TargetAnswer<LookedUpSeries>>(clock, TimeSpan.FromMinutes(10), 200);
     }
 
@@ -164,6 +201,13 @@ public sealed class RequestDesk
         }
 
         var open = requests.FirstOrDefault(r => r.TmdbId == tmdbId && r.IsOpen());
+        var rating = title.Ratings.Ratings.GetValueOrDefault("US");
+        var own = open is null ? null : Told(open);
+        if (SeenBy(callerId, title) is { } seen)
+        {
+            return new TitleView(title.Series, false, [], rating, seen.ItemId, own);
+        }
+
         var resolved = await ResolveAsync(title, cancellationToken).ConfigureAwait(false);
         if (resolved.Value is null && resolved.Error != RequestError.NotRequestable)
         {
@@ -174,8 +218,9 @@ public sealed class RequestDesk
             title.Series,
             resolved.Ok,
             resolved.Value?.Seasons.ToArray() ?? [],
-            title.Ratings.Ratings.GetValueOrDefault("US"),
-            open is null ? null : MyRequest.Of(open));
+            rating,
+            null,
+            own);
     }
 
     /// <summary>Asks for seasons of a title. What may be found and what there is, is asked again.</summary>
@@ -192,6 +237,12 @@ public sealed class RequestDesk
             return found.Error!;
         }
 
+        // Only what they can see: else the refusal would give away what is in the other libraries.
+        if (SeenBy(callerId, title) is not null)
+        {
+            return RequestError.AlreadyAvailable;
+        }
+
         var resolved = await ResolveAsync(title, cancellationToken).ConfigureAwait(false);
         if (resolved.Value is not { } series)
         {
@@ -199,7 +250,7 @@ public sealed class RequestDesk
         }
 
         var made = _requests.Create(callerId, series, seasons);
-        return made.Value is { } request ? MyRequest.Of(request) : made.Error!;
+        return made.Value is { } request ? Told(request) : made.Error!;
     }
 
     /// <summary>The caller's own requests, newest first.</summary>
@@ -208,7 +259,13 @@ public sealed class RequestDesk
     public RequestResult<IReadOnlyList<MyRequest>> Mine(Guid callerId)
     {
         var mine = _requests.Mine(callerId);
-        return mine.Value is { } requests ? new RequestResult<IReadOnlyList<MyRequest>>(requests.Select(MyRequest.Of).ToArray(), null) : mine.Error!;
+        if (mine.Value is not { } requests)
+        {
+            return mine.Error!;
+        }
+
+        _looked();
+        return new RequestResult<IReadOnlyList<MyRequest>>(requests.Select(Told).ToArray(), null);
     }
 
     /// <summary>Takes back a request of one's own.</summary>
@@ -218,7 +275,7 @@ public sealed class RequestDesk
     public RequestResult<MyRequest> Cancel(Guid callerId, Guid id)
     {
         var cancelled = _requests.Cancel(callerId, id);
-        return cancelled.Value is { } request ? MyRequest.Of(request) : cancelled.Error!;
+        return cancelled.Value is { } request ? Told(request) : cancelled.Error!;
     }
 
     /// <summary>A page of the requests, for administrators: the open ones oldest first, the closed ones newest first.</summary>
@@ -240,6 +297,7 @@ public sealed class RequestDesk
             return RequestError.BadPage;
         }
 
+        _looked();
         var wanted = closed ? all.Where(r => !r.IsOpen()).OrderByDescending(r => r.ChangedAt).ToArray() : all.Where(r => r.IsOpen()).ToArray();
         return new QueuePage(wanted.Length, wanted.Skip(start).Take(limit).Select(Seen).ToArray());
     }
@@ -293,7 +351,19 @@ public sealed class RequestDesk
         }
     }
 
-    private QueuedRequest Seen(SeriesRequest request) => new(
+    private SeenSeries? SeenBy(Guid userId, TmdbTitle title) => _library.SeenBy(userId, title.TvdbId ?? 0, title.Series.Id);
+
+    /// <summary>A request as its requester sees it. The libraries are asked only about those that could be there.</summary>
+    private MyRequest Told(SeriesRequest request) => MyRequest.Of(
+        request,
+        request.State is RequestState.Sent or RequestState.Linked or RequestState.Completed
+            ? _library.SeenBy(request.RequesterId, request.TvdbId, request.TmdbId)
+            : null,
+        _progress(request.Id));
+
+    private QueuedRequest Seen(SeriesRequest request) => Seen(request, _library.Find(request.TvdbId, request.TmdbId));
+
+    private QueuedRequest Seen(SeriesRequest request, IReadOnlyList<LibrarySeries> there) => new(
         request.Id,
         request.Revision,
         request.RequesterId,
@@ -311,5 +381,8 @@ public sealed class RequestDesk
         request.DecidedBy is { } by ? _people.Find(by)?.Name : null,
         request.DeclineReason,
         request.CreatedAt,
-        request.ChangedAt);
+        request.ChangedAt,
+        request.Seasons.Any(s => there.CountOf(s) > 0),
+        _library.SeenBy(request.RequesterId, there) is { } seen && request.Seasons.Any(seen.Seasons.Contains),
+        _progress(request.Id));
 }

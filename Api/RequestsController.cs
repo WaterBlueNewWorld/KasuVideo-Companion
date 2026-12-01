@@ -100,7 +100,13 @@ public class RequestsController : RequestControllerBase
     [Authorize]
     public async Task<ActionResult<MyRequests>> Mine()
     {
-        var mine = _desk.Mine(await CallerAsync().ConfigureAwait(false));
+        var caller = await CallerAsync().ConfigureAwait(false);
+        if (Wait(caller, "mine", 60) is { } refusal)
+        {
+            return refusal;
+        }
+
+        var mine = _desk.Mine(caller);
         return mine.Value is { } requests ? new MyRequests(requests) : Refuse(mine.Error!);
     }
 

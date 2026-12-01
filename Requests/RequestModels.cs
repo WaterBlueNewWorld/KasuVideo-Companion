@@ -28,6 +28,9 @@ public sealed record RequestError(string Code)
     /// <summary>They have an open request for this series.</summary>
     public static readonly RequestError AlreadyRequested = new("already-requested");
 
+    /// <summary>It is in a library they can see.</summary>
+    public static readonly RequestError AlreadyAvailable = new("already-available");
+
     /// <summary>They have as many pending requests as they may.</summary>
     public static readonly RequestError TooMany = new("too-many");
 

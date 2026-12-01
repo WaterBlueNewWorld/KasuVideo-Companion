@@ -305,6 +305,16 @@ public sealed class RequestService
             return (Put(all, request with { Asked = true, Attempts = request.Attempts + 1, AttemptAt = now }, now), true);
         });
 
+    /// <summary>The requests that wait for their episodes.</summary>
+    /// <returns>The requests.</returns>
+    /// <exception cref="RequestStoreException">The requests can't be read.</exception>
+    public IReadOnlyList<SeriesRequest> Waiting() => _store.All().Where(r => r.State is RequestState.Sent or RequestState.Linked).ToArray();
+
+    /// <summary>Everyone who has a request.</summary>
+    /// <returns>Their ids.</returns>
+    /// <exception cref="RequestStoreException">The requests can't be read.</exception>
+    public IReadOnlyCollection<Guid> Requesters() => _store.All().Select(r => r.RequesterId).ToHashSet();
+
     /// <summary>The requests whose sends have no known end: after a crash or a lost answer, the target is asked about each before anything else.</summary>
     /// <returns>The requests.</returns>
     /// <exception cref="RequestStoreException">The requests can't be read.</exception>

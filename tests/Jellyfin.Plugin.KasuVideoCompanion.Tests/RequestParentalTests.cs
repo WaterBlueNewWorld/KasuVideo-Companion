@@ -205,7 +205,7 @@ public sealed class RequestCatalogueTests : IDisposable
 
             await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Answer(head.Split(' ')[1])), stop);
         });
-        _tmdb = new TmdbClient(new OutsideJson(TimeSpan.FromSeconds(5)), () => "a.b.c", _world.Clock, _server.Address);
+        _tmdb = new TmdbClient(FakeServer.Outside(5), () => "a.b.c", _world.Clock, _server.Address);
         _catalogue = new RequestCatalogue(_tmdb, new RequestGate(_world.People), _scale, () => _world.Settings);
     }
 
@@ -389,11 +389,15 @@ public sealed class RequestCatalogueTests : IDisposable
     [Fact]
     public async Task ACallerWhoLeavesStopsOnlyTheirOwnWait()
     {
-        _before = _ => Task.Delay(200);
-        using var leaving = new CancellationTokenSource(50);
+        // TMDB answers only once one of them has left.
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _before = _ => answer.Task;
+        using var leaving = new CancellationTokenSource();
         var left = _catalogue.TrendingAsync(RequestWorld.Mika, 1, "en", leaving.Token);
         var stays = Trending(RequestWorld.Rin);
+        await leaving.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => left.WaitAsync(TimeSpan.FromSeconds(5)));
+        answer.SetResult();
         Assert.Equal(6, (await stays).Value!.Series.Count);
         Assert.Single(_server.Heads);
     }
@@ -403,7 +407,7 @@ public sealed class RequestCatalogueTests : IDisposable
     {
         var catalogue = new RequestCatalogue(_tmdb, new RequestGate(_world.People), _scale, () => throw new RequestStoreException("no"));
         Assert.Equal(RequestError.StoreUnavailable, (await catalogue.SearchAsync(RequestWorld.Mika, "name", 1, "en", CancellationToken.None)).Error);
-        using var broken = new TmdbClient(new OutsideJson(TimeSpan.FromSeconds(5)), () => throw new RequestStoreException("no"), _world.Clock, _server.Address);
+        using var broken = new TmdbClient(FakeServer.Outside(5), () => throw new RequestStoreException("no"), _world.Clock, _server.Address);
         var other = new RequestCatalogue(broken, new RequestGate(_world.People), _scale, () => _world.Settings);
         Assert.Equal(RequestError.StoreUnavailable, (await other.SearchAsync(RequestWorld.Mika, "name", 1, "en", CancellationToken.None)).Error);
     }
