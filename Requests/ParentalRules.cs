@@ -25,9 +25,6 @@ public sealed record RatingScore(int Score, int? SubScore);
 /// <summary>Jellyfin's rating scale, so a limit means here what it means everywhere else on the server.</summary>
 public interface IRatingScale
 {
-    /// <summary>Gets the country the server takes its ratings from (two letters), or null.</summary>
-    string? Country { get; }
-
     /// <summary>Where <paramref name="rating"/> is on the scale.</summary>
     /// <param name="rating">A rating, never blank.</param>
     /// <param name="country">The country it is from.</param>
@@ -42,31 +39,17 @@ public interface IRatingScale
 public sealed record TitleRatings(bool Adult, bool Softcore, IReadOnlyDictionary<string, string> Ratings);
 
 /// <summary>
-/// Whether an account under parental control may find a title that isn't in the library yet. TMDB's
-/// marks alone protect nobody (they mean pornography; harsh series are rated and not marked), so the
-/// rating counts as well. No single rating is trusted: volunteers enter them, and some are wrong (a
-/// series for adults that is TV-Y in the US, and 16 or 18 in twenty other countries). A title passes
-/// when its US rating does and the other countries don't contradict it: when the median of them all,
-/// of three at least, is over <see cref="Contradiction"/> years above the US rating, the median has
-/// to pass too. (Their scales are cut at other ages, so a year or two says nothing: Germany has no
-/// 14.) The server's own country's rating has to pass as well, if there is one. The US rating has to
-/// be one of those for television: Jellyfin scores a rating its country's table doesn't have with
-/// another country's, where the same letter may mean the opposite. For the same reason only
-/// countries Jellyfin has a table for are counted.
+/// Whether an account under parental control may find a title that isn't in the library yet: not
+/// one that TMDB marks as adult or softcore, and only one whose US rating is within the account's
+/// limit. The marks alone protect nobody (they mean pornography; harsh series are rated and not
+/// marked). A title without a US rating isn't found by these accounts; someone else can ask for it.
+/// The US rating has to be one of those for television: Jellyfin scores a rating its country's
+/// table doesn't have with another country's, where the same letter may mean the opposite.
+/// Volunteers enter TMDB's ratings and some are wrong. That is known and accepted: an
+/// administrator approves each request, and Jellyfin's own limits hold once it is in the library.
 /// </summary>
 public static class ParentalRules
 {
-    /// <summary>How many countries have to have rated a title, the US included.</summary>
-    public const int FewestCountries = 3;
-
-    /// <summary>How many years above the US rating the median may be without contradicting it.</summary>
-    public const int Contradiction = 3;
-
-    /// <summary>The countries Jellyfin has a table for (10.11 and 12.1 have the same).</summary>
-    private static readonly HashSet<string> Tables = new(
-        "AR AU BE BG BR CA CL CO CZ DE DK ES FI FR GB GR HU ID IE IN IT JP KR KZ LT MX NL NO NZ PH PL PT RO RU SE SG SK TH TR TW UA US ZA".Split(' '),
-        StringComparer.Ordinal);
-
     private static readonly HashSet<string> UsRatings = new(StringComparer.Ordinal) { "TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA" };
 
     /// <summary>Whether the answer needs the title's ratings (they cost a call each).</summary>
@@ -99,39 +82,7 @@ public static class ParentalRules
         return title.Ratings.TryGetValue("US", out var us)
             && UsRatings.Contains(us)
             && scale.Score(us, "US") is { } score
-            && Within(limits, score)
-            && (limits.MaxScore is null || OthersAgree(limits, score, title, scale))
-            && OwnCountryAllows(limits, title, scale);
-    }
-
-    private static bool OthersAgree(ParentalLimits limits, RatingScore us, TitleRatings title, IRatingScale scale)
-    {
-        var scores = title.Ratings
-            .Where(r => Tables.Contains(r.Key) && !string.IsNullOrWhiteSpace(r.Value))
-            .Select(r => scale.Score(r.Value, r.Key))
-            .OfType<RatingScore>()
-            .OrderBy(s => s.Score)
-            .ThenBy(s => s.SubScore ?? 0)
-            .ToArray();
-
-        if (scores.Length < FewestCountries)
-        {
-            return false;
-        }
-
-        // The upper of the two in the middle, when there are two.
-        var median = scores[scores.Length / 2];
-        return median.Score - us.Score <= Contradiction || Within(limits, median);
-    }
-
-    private static bool OwnCountryAllows(ParentalLimits limits, TitleRatings title, IRatingScale scale)
-    {
-        var country = scale.Country?.ToUpperInvariant();
-        return country is null
-            || !title.Ratings.TryGetValue(country, out var rating)
-            || string.IsNullOrWhiteSpace(rating)
-            || scale.Score(rating, country) is not { } score
-            || Within(limits, score);
+            && Within(limits, score);
     }
 
     private static bool Within(ParentalLimits limits, RatingScore score)

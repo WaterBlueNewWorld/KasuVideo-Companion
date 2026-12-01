@@ -16,11 +16,7 @@ public sealed class FakeScale : IRatingScale
         ["US TV-14"] = new(14, 0), ["US TV-MA"] = new(17, 1), ["US A"] = new(0, null), ["US R"] = new(17, 0),
         ["MX A"] = new(0, null), ["MX B-15"] = new(15, null), ["MX C"] = new(18, null), ["MX D"] = new(1000, null),
         ["IL A"] = new(0, null), ["PE C"] = new(1001, null), ["DE 16"] = new(16, null),
-        ["GB U"] = new(0, null), ["DE 0"] = new(0, null), ["DE 12"] = new(12, null), ["ES 18"] = new(18, null), ["BR 18"] = new(18, null),
-        ["CA 14+"] = new(14, null), ["AU MA 15+"] = new(15, null), ["FR 10"] = new(10, null), ["CA 18+"] = new(18, null), ["KR 15"] = new(15, null), ["KR 3"] = new(3, null), ["KR 4"] = new(4, null), ["JP 3"] = new(3, null), ["JP 4"] = new(4, null), ["NL 17"] = new(17, 2), ["NO 17"] = new(17, null),
     };
-
-    public string? Country { get; set; } = "US";
 
     public List<string> Asked { get; } = [];
 
@@ -42,8 +38,6 @@ public class ParentalRulesTests
 {
     private readonly FakeScale _scale = new();
 
-    public static TheoryData<int, bool> SouthPark => new() { { 0, false }, { 7, false }, { 10, false }, { 14, false }, { 15, true }, { 18, true } };
-
     private static ParentalLimits Max(int score, int? sub = null) => new(score, sub, false, false);
 
     private static TitleRatings Title(string? us, bool adult = false, bool softcore = false, params (string Country, string Rating)[] more)
@@ -52,13 +46,6 @@ public class ParentalRulesTests
         if (us is not null)
         {
             ratings["US"] = us;
-        }
-
-        // Two more countries that rate it for everyone, where a test is about something else.
-        if (more.Length == 0 || more.All(m => m.Country is not ("GB" or "DE")))
-        {
-            ratings["GB"] = "U";
-            ratings["DE"] = "0";
         }
 
         return new TitleRatings(adult, softcore, ratings);
@@ -147,105 +134,20 @@ public class ParentalRulesTests
     [InlineData("IL", "A")]
     [InlineData("MX", "A")]
     [InlineData("DE", "16")]
-    public void AnotherCountrysRatingAloneIsntEnough(string country, string rating)
-    {
-        _scale.Country = country;
+    public void AnotherCountrysRatingIsntEnough(string country, string rating) =>
         Assert.False(Allows(Max(2000), Title(null, more: (country, rating))));
-    }
 
     [Theory]
-    [InlineData("MX", "C", 17, false)]
-    [InlineData("MX", "C", 18, true)]
-    [InlineData("mx", "C", 17, false)]
-    [InlineData("PE", "C", 17, false)]
-    [InlineData("MX", "unheard of", 17, true)]
-    [InlineData("MX", " ", 17, true)]
-    [InlineData("MX", "A", 13, false)]
-    public void TheServersOwnCountryOnlyMakesItStricter(string country, string rating, int max, bool allowed)
+    [InlineData("MX", "D")]
+    [InlineData("PE", "C")]
+    [InlineData("DE", "16")]
+    [InlineData("MX", "unheard of")]
+    [InlineData("MX", " ")]
+    public void OnlyTheUsRatingCounts(string country, string rating)
     {
-        // Attack on Titan: A in Mexico, and not for children in the US.
-        _scale.Country = country;
-        Assert.Equal(allowed, Allows(Max(max), Title("TV-14", more: (country.ToUpperInvariant(), rating))));
-    }
-
-    [Theory]
-    [MemberData(nameof(SouthPark))]
-    public void OneWrongRatingOpensNothing(int max, bool allowed)
-    {
-        // South Park's, as TMDB had them on 2026-11-30: for all children in the US and the UK.
-        var title = new TitleRatings(false, false, new Dictionary<string, string>
-        {
-            ["US"] = "TV-Y", ["GB"] = "U", ["DE"] = "16", ["AU"] = "MA 15+", ["CA"] = "14+", ["ES"] = "18", ["BR"] = "18", ["MX"] = "C",
-        });
-        Assert.Equal(max >= 16, Allows(Max(max), title));
-        Assert.Equal(allowed, Allows(Max(max), title with { Ratings = title.Ratings.Where(r => r.Key is not ("BR" or "MX")).ToDictionary() }));
-    }
-
-    [Theory]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(4)]
-    [InlineData(5)]
-    public void ThreeCountriesHaveToHaveRatedIt(int countries)
-    {
-        var ratings = new Dictionary<string, string> { ["US"] = "TV-Y", ["GB"] = "U", ["DE"] = "0", ["MX"] = "A", ["FR"] = "10" }.Take(countries).ToDictionary();
-        Assert.Equal(countries >= 3, Allows(Max(0), new TitleRatings(false, false, ratings)));
-    }
-
-    [Fact]
-    public void CountriesWithoutATableAndRatingsThatArentKnownArentCounted()
-    {
-        Assert.False(Allows(Max(10), new TitleRatings(false, false, new Dictionary<string, string> { ["US"] = "TV-Y", ["GB"] = "U", ["IL"] = "A" })));
-        Assert.False(Allows(Max(10), new TitleRatings(false, false, new Dictionary<string, string> { ["US"] = "TV-Y", ["GB"] = "U", ["DE"] = "unheard of" })));
-        Assert.False(Allows(Max(10), new TitleRatings(false, false, new Dictionary<string, string> { ["US"] = "TV-Y", ["GB"] = "U", ["DE"] = " " })));
-    }
-
-    [Fact]
-    public void OfTwoInTheMiddleTheStricterCounts()
-    {
-        var title = new TitleRatings(false, false, new Dictionary<string, string> { ["US"] = "TV-Y", ["GB"] = "U", ["DE"] = "12", ["MX"] = "C" });
-        Assert.False(Allows(Max(10), title));
-        Assert.True(Allows(Max(12), title));
-    }
-
-    [Fact]
-    public void AMedianALittleAboveTheUsRatingIsOnlyAnotherScale()
-    {
-        // Frieren: TV-14, and 12 to 16 elsewhere.
-        var frieren = new TitleRatings(false, false, new Dictionary<string, string> { ["US"] = "TV-14", ["GB"] = "U", ["KR"] = "15", ["DE"] = "16", ["AU"] = "MA 15+" });
-        Assert.True(Allows(Max(14), frieren));
-        Assert.False(Allows(Max(13), frieren));
-    }
-
-    [Theory]
-    [InlineData("3", true)]
-    [InlineData("4", false)]
-    public void ThreeYearsIsTheMostItMayBe(string rating, bool allowed) =>
-        Assert.Equal(allowed, Allows(Max(0), new TitleRatings(false, false, new Dictionary<string, string> { ["US"] = "TV-Y", ["KR"] = rating, ["JP"] = rating })));
-
-    [Fact]
-    public void AContradictedRatingPassesWhenTheMedianDoes() =>
-        Assert.True(Allows(Max(4), new TitleRatings(false, false, new Dictionary<string, string> { ["US"] = "TV-Y", ["KR"] = "4", ["JP"] = "4" })));
-
-    [Fact]
-    public void AMedianBelowTheUsRatingDoesntOpenIt() =>
-        Assert.False(Allows(Max(14), new TitleRatings(false, false, new Dictionary<string, string> { ["US"] = "TV-MA", ["GB"] = "U", ["DE"] = "0" })));
-
-    [Fact]
-    public void ScoresThatAreTheSameAreOrderedByTheirSubScores()
-    {
-        // Norway 17/-, the Netherlands 17/2: the one without is the lower.
-        var title = new TitleRatings(false, false, new Dictionary<string, string> { ["NL"] = "17", ["US"] = "TV-Y", ["NO"] = "17" });
-        Assert.True(Allows(Max(17, 0), title));
-        Assert.False(Allows(Max(16, 0), title));
-    }
-
-    [Fact]
-    public void OneStrictCountryAmongManyDoesntCloseATitle()
-    {
-        Assert.True(Allows(Max(14), Title("TV-14", more: ("MX", "D"))));
-        _scale.Country = null;
-        Assert.True(Allows(Max(14), Title("TV-14", more: ("MX", "D"))));
+        Assert.True(Allows(Max(14), Title("TV-14", more: (country, rating))));
+        Assert.False(Allows(Max(13), Title("TV-14", more: (country, "A"))));
+        Assert.All(_scale.Asked, a => Assert.Equal("US TV-14", a));
     }
 
     [Fact]
@@ -253,7 +155,6 @@ public class ParentalRulesTests
     {
         var limits = new ParentalLimits(null, null, true, false);
         Assert.True(Allows(limits, Title("TV-MA")));
-        Assert.True(Allows(limits, new TitleRatings(false, false, new Dictionary<string, string> { ["US"] = "TV-MA" })));
         Assert.False(Allows(limits, Title(null)));
     }
 
@@ -268,8 +169,6 @@ public class ParentalRulesTests
 
     private sealed class NothingScale : IRatingScale
     {
-        public string? Country => "US";
-
         public RatingScore? Score(string rating, string country) => null;
     }
 }
@@ -318,9 +217,7 @@ public sealed class RequestCatalogueTests : IDisposable
 
     private string Series(int id) => $"\"id\":{id},\"name\":\"Series {id}\",\"adult\":{(_titles[id].Adult ? "true" : "false")},\"softcore\":{(_titles[id].Softcore ? "true" : "false")}";
 
-    private string Rated(int id) => _titles[id].Us is { } us
-        ? $"{{\"results\":[{string.Join(',', new[] { ("US", us), ("GB", "U"), ("DE", "0") }.Select(r => $"{{\"iso_3166_1\":\"{r.Item1}\",\"rating\":\"{r.Item2}\"}}"))}]}}"
-        : "{\"results\":[]}";
+    private string Rated(int id) => _titles[id].Us is { } us ? $"{{\"results\":[{{\"iso_3166_1\":\"US\",\"rating\":\"{us}\"}}]}}" : "{\"results\":[]}";
 
     private string Answer(string path)
     {

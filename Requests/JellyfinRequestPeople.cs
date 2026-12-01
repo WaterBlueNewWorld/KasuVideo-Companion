@@ -3,7 +3,6 @@
 
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.KasuVideoCompanion.Guests;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Globalization;
@@ -46,19 +45,10 @@ public sealed class JellyfinRequestPeople : IRequestPeople
 public sealed class JellyfinRatingScale : IRatingScale
 {
     private readonly ILocalizationManager _localization;
-    private readonly IServerConfigurationManager _configuration;
 
     /// <summary>Creates it (Jellyfin does, with its services).</summary>
     /// <param name="localization">The scale.</param>
-    /// <param name="configuration">The server's settings (its country).</param>
-    public JellyfinRatingScale(ILocalizationManager localization, IServerConfigurationManager configuration)
-    {
-        _localization = localization;
-        _configuration = configuration;
-    }
-
-    /// <inheritdoc />
-    public string? Country => _configuration.Configuration.MetadataCountryCode is { Length: 2 } country ? country : null;
+    public JellyfinRatingScale(ILocalizationManager localization) => _localization = localization;
 
     /// <inheritdoc />
     public RatingScore? Score(string rating, string country)
