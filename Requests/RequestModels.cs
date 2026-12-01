@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 WaterBlueNewWorld
+
+namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
+
+/// <summary>Why a request, or a decision on one, was refused: the code the routes answer in <c>{"Error": …}</c>.</summary>
+/// <param name="Code">The code.</param>
+public sealed record RequestError(string Code)
+{
+    /// <summary>Series requests are off.</summary>
+    public static readonly RequestError Off = new("off");
+
+    /// <summary>No user is behind the call (an API key), or they're gone or disabled.</summary>
+    public static readonly RequestError NoUser = new("no-user");
+
+    /// <summary>Guests can't request.</summary>
+    public static readonly RequestError Guest = new("guest-not-allowed");
+
+    /// <summary>Only administrators decide.</summary>
+    public static readonly RequestError NotAdmin = new("not-admin");
+
+    /// <summary>The series isn't one that can be asked for.</summary>
+    public static readonly RequestError NotRequestable = new("not-requestable");
+
+    /// <summary>No seasons, too many, or one the series doesn't have.</summary>
+    public static readonly RequestError BadSeasons = new("bad-seasons");
+
+    /// <summary>They have an open request for this series.</summary>
+    public static readonly RequestError AlreadyRequested = new("already-requested");
+
+    /// <summary>They have as many pending requests as they may.</summary>
+    public static readonly RequestError TooMany = new("too-many");
+
+    /// <summary>No such request, or not theirs (the answer never says which).</summary>
+    public static readonly RequestError NotFound = new("not-found");
+
+    /// <summary>It isn't where this can be done to it.</summary>
+    public static readonly RequestError State = new("state");
+
+    /// <summary>It changed since the administrator saw it.</summary>
+    public static readonly RequestError Changed = new("changed");
+
+    /// <summary>The profile, root folder or kind isn't one.</summary>
+    public static readonly RequestError BadOptions = new("bad-options");
+
+    /// <summary>Whoever asked has no account any more.</summary>
+    public static readonly RequestError RequesterGone = new("requester-gone");
+
+    /// <summary>The requests can't be read or saved just now.</summary>
+    public static readonly RequestError StoreUnavailable = new("store-unavailable");
+}
+
+/// <summary>A value, or why there isn't one.</summary>
+/// <typeparam name="T">The value.</typeparam>
+/// <param name="Value">The value, when it worked.</param>
+/// <param name="Error">The refusal, when it didn't.</param>
+public readonly record struct RequestResult<T>(T? Value, RequestError? Error)
+    where T : class
+{
+    /// <summary>Gets a value indicating whether it worked.</summary>
+    public bool Ok => Error is null;
+
+    /// <summary>It worked.</summary>
+    /// <param name="value">The value.</param>
+    public static implicit operator RequestResult<T>(T value) => new(value, null);
+
+    /// <summary>It didn't.</summary>
+    /// <param name="error">Why.</param>
+    public static implicit operator RequestResult<T>(RequestError error) => new(null, error);
+}
+
+/// <summary>The settings the rules read, fresh each time.</summary>
+/// <param name="Enabled">Whether series can be requested. Off unless an administrator turns it on.</param>
+/// <param name="MaxPending">How many pending requests one person may have.</param>
+/// <param name="Defaults">What an administrator's own request is approved with; null leaves it pending.</param>
+public sealed record RequestSettings(bool Enabled, int MaxPending, SendOptions? Defaults)
+{
+    /// <summary>How many pending requests one person may have unless an administrator says otherwise.</summary>
+    public const int DefaultMaxPending = 5;
+
+    /// <summary>What applies until an administrator changes it: off.</summary>
+    public static readonly RequestSettings Initial = new(false, DefaultMaxPending, null);
+}
+
+/// <summary>What the rules need to know about a user.</summary>
+/// <param name="IsAdmin">Whether they're an administrator.</param>
+/// <param name="IsGuest">Whether they're a guest (a guest pass's account).</param>
+/// <param name="IsDisabled">Whether their account is disabled.</param>
+public sealed record RequestPerson(bool IsAdmin, bool IsGuest, bool IsDisabled);
+
+/// <summary>Who's who, asked of Jellyfin each time: rights change between a request and its approval.</summary>
+public interface IRequestPeople
+{
+    /// <summary>Who user <paramref name="userId"/> is.</summary>
+    /// <param name="userId">The user.</param>
+    /// <returns>What the rules need, or null if there's no such user.</returns>
+    RequestPerson? Find(Guid userId);
+}
+
+/// <summary>A series as the target's own lookup names it: what a request is made from, never what a browser sent.</summary>
+/// <param name="TmdbId">Its TMDB id.</param>
+/// <param name="TvdbId">Its TVDB id.</param>
+/// <param name="Title">Its title.</param>
+/// <param name="Year">Its first year, or 0.</param>
+/// <param name="Seasons">The seasons it has; 0 is the specials.</param>
+public sealed record ResolvedSeries(int TmdbId, int TvdbId, string Title, int Year, IReadOnlyCollection<int> Seasons);
+
+/// <summary>How a send ended, when it is known. An answer that never came isn't here: the request stays <see cref="RequestState.Sending"/>.</summary>
+public enum SendOutcome
+{
+    /// <summary>The target has it.</summary>
+    Sent,
+
+    /// <summary>The target refused it.</summary>
+    Refused,
+
+    /// <summary>The target doesn't know the series.</summary>
+    Unknown,
+
+    /// <summary>The target had the series already, and not from this send.</summary>
+    AlreadyThere,
+}
