@@ -32,10 +32,18 @@ public sealed class FakeRequestFile : IRequestFile
         return ReadFails is { } e ? throw e : Content;
     }
 
+    /// <summary>Runs before a write has its effect; what it throws, the write throws.</summary>
+    public Action Before { get; set; } = () => { };
+
+    /// <summary>Runs after it has had it.</summary>
+    public Action After { get; set; } = () => { };
+
     public void Replace(byte[] content)
     {
         Writes++;
+        Before();
         Content = WriteFails is { } e ? throw e : content;
+        After();
     }
 }
 

@@ -386,7 +386,7 @@ public class RequestServiceTests
         Assert.Equal((Options, null), (again.Options, again.Problem));
         Service.FinishSend(again.Id, _world.Claim(again.Id).AttemptId!.Value, SendOutcome.Unknown);
         var unknown = _world.Get(again.Id);
-        Assert.Equal((RequestProblems.Unknown, 2), (unknown.Problem, unknown.Attempts));
+        Assert.Equal(RequestProblems.Unknown, unknown.Problem);
         var other = Options with { ProfileId = 9 };
         Assert.Equal(other, _world.Ok(Service.Retry(Admin, unknown.Id, unknown.Revision, other)).Options);
     }
@@ -427,7 +427,7 @@ public class RequestServiceTests
     {
         var id = _world.Reach(RequestState.Approved).Id;
         var claimed = _world.Claim(id);
-        Assert.Equal((RequestState.Sending, 1, _world.Clock.Now), (claimed.State, claimed.Attempts, claimed.AttemptAt));
+        Assert.Equal((RequestState.Sending, 0, false), (claimed.State, claimed.Attempts, claimed.Asked));
         Assert.NotNull(claimed.AttemptId);
 
         // As after a crash right here: it is asked about, not sent again.
@@ -494,9 +494,98 @@ public class RequestServiceTests
         Assert.Null(Service.ReleaseSend(id, old));
         Assert.Null(Service.FinishSend(Guid.NewGuid(), now, SendOutcome.Sent));
         var sent = Service.FinishSend(id, now, SendOutcome.Sent, 7)!;
-        Assert.Equal((RequestState.Sent, 7, null, 2), (sent.State, sent.TargetSeriesId, sent.AttemptId, sent.Attempts));
+        Assert.Equal((RequestState.Sent, 7, null), (sent.State, sent.TargetSeriesId, sent.AttemptId));
         Assert.Null(Service.FinishSend(id, now, SendOutcome.Refused));
         Assert.Empty(Service.InFlight());
+    }
+
+    [Fact]
+    public void AskingIsSavedAndCountedAndOnlyByTheSendThatHoldsIt()
+    {
+        var id = _world.Reach(RequestState.Approved).Id;
+        var attempt = _world.Claim(id).AttemptId!.Value;
+        Assert.Null(Service.MarkAsked(id, Guid.NewGuid()));
+        Assert.Null(Service.MarkAsked(Guid.NewGuid(), attempt));
+        _world.Clock.Advance(TimeSpan.FromSeconds(5));
+        Service.MarkAsked(id, attempt);
+        _world.Open();
+        var asked = _world.Get(id);
+        Assert.Equal((RequestState.Sending, true, 1, _world.Clock.Now), (asked.State, asked.Asked, asked.Attempts, asked.AttemptAt));
+        Service.ReleaseSend(id, attempt);
+        Assert.Equal((RequestState.Approved, false, 1), (_world.Get(id).State, _world.Get(id).Asked, _world.Get(id).Attempts));
+        Assert.Null(Service.MarkAsked(id, attempt));
+        Assert.False(_world.Claim(id).Asked);
+        Service.MarkAsked(id, _world.Get(id).AttemptId!.Value);
+        Assert.Equal(2, _world.Get(id).Attempts);
+        Service.FinishSend(id, _world.Get(id).AttemptId!.Value, SendOutcome.Refused);
+        Assert.False(_world.Get(id).Asked);
+    }
+
+    [Fact]
+    public void AClaimHasAskedNothingYetWhateverWasSaved()
+    {
+        // The rules leave no approved request that says so; the store may still hold one.
+        var id = _world.Reach(RequestState.Approved).Id;
+        _world.Store.Update(all =>
+        {
+            all[0] = all[0] with { Asked = true };
+            return (0, true);
+        });
+        Assert.False(_world.Claim(id).Asked);
+    }
+
+    [Fact]
+    public void ASaveOfAskingThatFailsDidntHappen()
+    {
+        var id = _world.Reach(RequestState.Approved).Id;
+        var attempt = _world.Claim(id).AttemptId!.Value;
+        _world.File.WriteFails = new IOException();
+        Assert.Throws<RequestStoreException>(() => Service.MarkAsked(id, attempt));
+        Assert.Equal((false, 0), (_world.Get(id).Asked, _world.Get(id).Attempts));
+    }
+
+    [Fact]
+    public void HowOftenOneTargetWasAskedSaysNothingAboutAnother()
+    {
+        _world.Settings = _world.Settings with { Target = Guid.NewGuid() };
+        var id = _world.Reach(RequestState.Approved).Id;
+        Service.MarkAsked(id, _world.Claim(id).AttemptId!.Value);
+        Service.FinishSend(id, _world.Get(id).AttemptId!.Value, SendOutcome.Refused);
+        Assert.Equal(1, _world.Ok(Service.Retry(Admin, id, _world.Get(id).Revision, null)).Attempts);
+        _world.Settings = _world.Settings with { Target = Guid.NewGuid() };
+        Service.ClaimNext();
+        Assert.Equal(0, _world.Ok(Service.Retry(Admin, id, _world.Get(id).Revision, Options)).Attempts);
+    }
+
+    [Theory]
+    [InlineData(SendOutcome.SeasonsGone, RequestState.Failed, RequestProblems.SeasonsGone, true)]
+    [InlineData(SendOutcome.NoAnswer, RequestState.NeedsAdmin, RequestProblems.NoAnswer, true)]
+    [InlineData(SendOutcome.TargetChanged, RequestState.NeedsAdmin, RequestProblems.TargetChanged, false)]
+    public void EachEndIsItsOwn(SendOutcome outcome, RequestState state, string problem, bool keepsOptions)
+    {
+        var id = _world.Reach(RequestState.Approved).Id;
+        var ended = Service.FinishSend(id, _world.Claim(id).AttemptId!.Value, outcome)!;
+        Assert.Equal((state, problem, keepsOptions), (ended.State, ended.Problem, ended.Options is not null));
+    }
+
+    [Fact]
+    public void AnApprovalIsToldAndNothingElse()
+    {
+        var told = 0;
+        Service.Approved += () => told++;
+        var mine = _world.Make(Mika);
+        Service.Decline(Admin, mine.Id, 1, null);
+        Service.Approve(Admin, mine.Id, 2, Options);
+        Service.Create(Mika, Series(), []);
+        Assert.Equal(0, told);
+        _world.Approve(_world.Make(Rin));
+        Assert.Equal(1, told);
+        Service.FinishSend(_world.Store.All()[1].Id, _world.Claim(_world.Store.All()[1].Id).AttemptId!.Value, SendOutcome.Refused);
+        _world.Ok(Service.Retry(Admin, _world.Store.All()[1].Id, _world.Store.All()[1].Revision, null));
+        Assert.Equal(2, told);
+        _world.Settings = new RequestSettings(true, 5, Options);
+        _world.Make(Admin, 300);
+        Assert.Equal(3, told);
     }
 
     [Fact]

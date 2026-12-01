@@ -136,10 +136,13 @@ public sealed record SeriesRequest
     /// <summary>Gets the send that holds it, while <see cref="RequestState.Sending"/>.</summary>
     public Guid? AttemptId { get; init; }
 
-    /// <summary>Gets how many sends it has had.</summary>
+    /// <summary>Gets a value indicating whether that send asked the target to add it (or was about to): only the target knows what became of it.</summary>
+    public bool Asked { get; init; }
+
+    /// <summary>Gets how often the target was asked to add it.</summary>
     public int Attempts { get; init; }
 
-    /// <summary>Gets when the last send started (UTC).</summary>
+    /// <summary>Gets when it was last asked (UTC).</summary>
     public DateTime? AttemptAt { get; init; }
 
     /// <summary>Gets the target's own id for the series, once known.</summary>
@@ -179,6 +182,12 @@ public static class RequestProblems
 
     /// <summary>Other seasons of the series are on their way for another request.</summary>
     public const string OtherSeasons = "other-seasons";
+
+    /// <summary>The series doesn't have those seasons any more.</summary>
+    public const string SeasonsGone = "seasons-gone";
+
+    /// <summary>The target never said what became of it, and doesn't have it.</summary>
+    public const string NoAnswer = "no-answer";
 
     /// <summary>The target was changed while it was being sent.</summary>
     public const string TargetChanged = "target-changed";

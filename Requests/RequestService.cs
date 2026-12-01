@@ -55,6 +55,9 @@ public sealed class RequestService
         _logger = logger;
     }
 
+    /// <summary>Told when a request was approved and can be sent.</summary>
+    public event Action? Approved;
+
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
 
     /// <summary>
@@ -65,7 +68,7 @@ public sealed class RequestService
     /// <param name="series">The series, as the target's lookup names it.</param>
     /// <param name="seasons">The seasons wanted.</param>
     /// <returns>The request, or why not.</returns>
-    public RequestResult<SeriesRequest> Create(Guid callerId, ResolvedSeries series, IReadOnlyCollection<int>? seasons) => Guarded<SeriesRequest>(() =>
+    public RequestResult<SeriesRequest> Create(Guid callerId, ResolvedSeries series, IReadOnlyCollection<int>? seasons) => Told(Guarded<SeriesRequest>(() =>
     {
         var settings = _settings();
         if (!settings.Enabled)
@@ -128,7 +131,7 @@ public sealed class RequestService
             _logger.LogInformation("Series request {Request} made ({State})", request.Id, request.State);
             return (request, true);
         });
-    });
+    }));
 
     /// <summary>Whether user <paramref name="callerId"/> may ask, and how many more times.</summary>
     /// <param name="callerId">The user.</param>
@@ -276,12 +279,31 @@ public sealed class RequestService
             {
                 State = RequestState.Sending,
                 AttemptId = Guid.NewGuid(),
-                Attempts = request.Attempts + 1,
-                AttemptAt = now,
+                Asked = false,
             };
             return (Put(all, claimed, now), true);
         });
     }
+
+    /// <summary>
+    /// The target is about to be asked to add it. Saved before it is, so a crash right after leaves
+    /// a request the target is asked about.
+    /// </summary>
+    /// <param name="id">The request.</param>
+    /// <param name="attemptId">The send.</param>
+    /// <returns>The request, or null when that send doesn't hold it: the target isn't asked then.</returns>
+    /// <exception cref="RequestStoreException">The requests can't be read or saved; nothing changed.</exception>
+    public SeriesRequest? MarkAsked(Guid id, Guid attemptId) =>
+        _store.Update<SeriesRequest?>(all =>
+        {
+            if (all.Find(r => r.Id == id && r.State == RequestState.Sending && r.AttemptId == attemptId) is not { } request)
+            {
+                return (null, false);
+            }
+
+            var now = Now;
+            return (Put(all, request with { Asked = true, Attempts = request.Attempts + 1, AttemptAt = now }, now), true);
+        });
 
     /// <summary>The requests whose sends have no known end: after a crash or a lost answer, the target is asked about each before anything else.</summary>
     /// <returns>The requests.</returns>
@@ -309,15 +331,18 @@ public sealed class RequestService
                 SendOutcome.Refused => (RequestState.Failed, RequestProblems.Refused),
                 SendOutcome.Unknown => (RequestState.Failed, RequestProblems.Unknown),
                 SendOutcome.AlreadyThere => (RequestState.NeedsAdmin, RequestProblems.AlreadyThere),
+                SendOutcome.SeasonsGone => (RequestState.Failed, RequestProblems.SeasonsGone),
+                SendOutcome.NoAnswer => (RequestState.NeedsAdmin, RequestProblems.NoAnswer),
+                SendOutcome.TargetChanged => (RequestState.NeedsAdmin, RequestProblems.TargetChanged),
                 _ => throw new ArgumentOutOfRangeException(nameof(outcome)),
             };
             _logger.LogInformation("Series request {Request} is {State}", id, state);
-            return (Put(all, request with { State = state, Problem = problem, AttemptId = null, TargetSeriesId = targetSeriesId }, Now), true);
+            return (Put(all, request with { State = state, Problem = problem, AttemptId = null, Asked = false, TargetSeriesId = targetSeriesId, Options = outcome == SendOutcome.TargetChanged ? null : request.Options }, Now), true);
         });
 
     /// <summary>
-    /// Lets go of a send that is known not to have reached the target (it was asked, and doesn't
-    /// have the series): the request waits its turn again.
+    /// Lets go of a send that is known not to have reached the target (it wasn't asked, or doesn't
+    /// have the series long after it was): the request waits its turn again.
     /// </summary>
     /// <param name="id">The request.</param>
     /// <param name="attemptId">The send.</param>
@@ -326,7 +351,7 @@ public sealed class RequestService
     public SeriesRequest? ReleaseSend(Guid id, Guid attemptId) =>
         _store.Update<SeriesRequest?>(all =>
             all.Find(r => r.Id == id && r.State == RequestState.Sending && r.AttemptId == attemptId) is { } request
-                ? (Put(all, request with { State = RequestState.Approved, AttemptId = null }, Now), true)
+                ? (Put(all, request with { State = RequestState.Approved, AttemptId = null, Asked = false }, Now), true)
                 : (null, false));
 
     /// <summary>The episodes are in the library.</summary>
@@ -355,7 +380,7 @@ public sealed class RequestService
             foreach (var request in all.ToArray())
             {
                 var next = request.State is RequestState.Approved or RequestState.Sending
-                    ? request with { State = RequestState.NeedsAdmin, Problem = RequestProblems.TargetChanged, AttemptId = null }
+                    ? request with { State = RequestState.NeedsAdmin, Problem = RequestProblems.TargetChanged, AttemptId = null, Asked = false }
                     : request;
                 next = next with { Options = null, TargetSeriesId = null };
                 if (next != request)
@@ -434,7 +459,8 @@ public sealed class RequestService
             Put(all, pending with { State = RequestState.Linked, LinkedTo = request.Id, DecidedBy = adminId }, now);
         }
 
-        return Put(all, fresh with { State = RequestState.Approved, Options = options, Target = target }, now);
+        // How often another target was asked says nothing about this one.
+        return Put(all, fresh with { State = RequestState.Approved, Options = options, Target = target, Attempts = request.Target == target ? request.Attempts : 0 }, now);
     }
 
     /// <summary>What waited for <paramref name="from"/> waits for <paramref name="to"/> instead, as it does now itself.</summary>
@@ -482,7 +508,7 @@ public sealed class RequestService
         Guid id,
         int revision,
         RequestState[] from,
-        Func<List<SeriesRequest>, SeriesRequest, DateTime, RequestResult<SeriesRequest>> decide) => Guarded<SeriesRequest>(() =>
+        Func<List<SeriesRequest>, SeriesRequest, DateTime, RequestResult<SeriesRequest>> decide) => Told(Guarded<SeriesRequest>(() =>
     {
         if (_gate.Admin(adminId).Error is { } refusal)
         {
@@ -514,7 +540,17 @@ public sealed class RequestService
 
             return (result, result.Ok);
         });
-    });
+    }));
+
+    private RequestResult<SeriesRequest> Told(RequestResult<SeriesRequest> result)
+    {
+        if (result.Value is { State: RequestState.Approved })
+        {
+            Approved?.Invoke();
+        }
+
+        return result;
+    }
 
     private RequestResult<T> Guarded<T>(Func<RequestResult<T>> act)
         where T : class

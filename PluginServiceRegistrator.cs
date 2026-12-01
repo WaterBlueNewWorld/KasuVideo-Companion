@@ -118,6 +118,32 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             };
             return tmdb;
         });
+        serviceCollection.AddSingleton<ISeriesTarget>(_ => new SonarrClient(
+            new OutsideJson(TimeSpan.FromSeconds(8)),
+            new OutsideJson(TimeSpan.FromSeconds(25), freshConnections: true)));
+        serviceCollection.AddSingleton<RequestDesk>(services =>
+        {
+            var config = services.GetRequiredService<RequestConfigService>();
+            return new RequestDesk(
+                services.GetRequiredService<RequestCatalogue>(),
+                services.GetRequiredService<RequestService>(),
+                services.GetRequiredService<ISeriesTarget>(),
+                config.Current,
+                services.GetRequiredService<IRequestPeople>(),
+                TimeProvider.System);
+        });
+        serviceCollection.AddSingleton<SendWorker>(services => new SendWorker(
+            services.GetRequiredService<RequestService>(),
+            services.GetRequiredService<RequestConfigService>().Current,
+            services.GetRequiredService<ISeriesTarget>(),
+            TimeProvider.System,
+            services.GetRequiredService<ILogger<SendWorker>>()));
+        serviceCollection.AddHostedService(services => new SendService(
+            services.GetRequiredService<SendWorker>(),
+            services.GetRequiredService<RequestService>(),
+            services.GetRequiredService<RequestConfigService>(),
+            TimeProvider.System,
+            services.GetRequiredService<ILogger<SendService>>()));
         serviceCollection.AddSingleton<RequestCatalogue>(services =>
         {
             var config = services.GetRequiredService<RequestConfigService>();

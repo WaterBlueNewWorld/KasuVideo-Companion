@@ -409,30 +409,78 @@ public class RequestConfigTests
     }
 
     // --- The routes -----------------------------------------------------------
-    [Fact]
-    public void EveryRouteNeedsASignInAndTheSettingsAnAdministrator()
+    public static TheoryData<string, string> Routes => new()
     {
-        var actions = typeof(RequestsController).GetMethods().Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
-        Assert.Equal(8, actions.Length);
-        foreach (var action in actions)
-        {
-            var template = action.GetCustomAttribute<HttpMethodAttribute>()!.Template!;
-            var authorize = Assert.Single(action.GetCustomAttributes<AuthorizeAttribute>());
-            var admins = template.StartsWith("Settings", StringComparison.Ordinal) || template.StartsWith("Check", StringComparison.Ordinal);
-            Assert.Equal(admins ? Policies.RequiresElevation : null, authorize.Policy);
-            Assert.Empty(action.GetCustomAttributes<AllowAnonymousAttribute>());
-        }
+        { "Requests", "GET Status" }, { "Requests", "GET Search" }, { "Requests", "GET Trending" }, { "Requests", "GET Titles/{tmdbId:int}" },
+        { "Requests", "POST " }, { "Requests", "GET Mine" }, { "Requests", "DELETE Mine/{id:guid}" },
+        { "RequestAdmin", "GET Queue" }, { "RequestAdmin", "POST Queue/{id:guid}/Approve" }, { "RequestAdmin", "POST Queue/{id:guid}/Decline" },
+        { "RequestAdmin", "POST Queue/{id:guid}/Retry" }, { "RequestAdmin", "POST Queue/{id:guid}/Link" }, { "RequestAdmin", "GET Settings" },
+        { "RequestAdmin", "POST Settings" }, { "RequestAdmin", "DELETE Settings/Keys/Sonarr" }, { "RequestAdmin", "DELETE Settings/Keys/Tmdb" },
+        { "RequestAdmin", "GET Settings/Choices" }, { "RequestAdmin", "POST Check/Tmdb" }, { "RequestAdmin", "POST Check/Sonarr" },
+    };
+
+    private static Type[] Controllers => typeof(RequestControllerBase).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(RequestControllerBase))).ToArray();
+
+    private static string Route(MethodInfo action)
+    {
+        var verb = action.GetCustomAttribute<HttpMethodAttribute>()!;
+        return $"{verb.HttpMethods.Single()} {verb.Template}";
+    }
+
+    private static MethodInfo[] Actions(Type controller) => controller.GetMethods().Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
+
+    [Fact]
+    public void TheRoutesAreTheseAndNoMore() =>
+        Assert.Equal(
+            Routes.Select(r => $"{r[0]} {r[1]}").Order(),
+            Controllers.SelectMany(c => Actions(c).Select(a => $"{c.Name.Replace("Controller", string.Empty, StringComparison.Ordinal)} {Route(a)}")).Order());
+
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public void EveryRouteNeedsASignInAndTheAdministratorsAnAdministrator(string controller, string route)
+    {
+        var action = Assert.Single(Actions(Controllers.Single(c => c.Name == controller + "Controller")), a => Route(a) == route);
+        var authorize = Assert.Single(action.GetCustomAttributes<AuthorizeAttribute>());
+        Assert.Equal(controller == "RequestAdmin" ? Policies.RequiresElevation : null, authorize.Policy);
+        Assert.Empty(action.GetCustomAttributes<AllowAnonymousAttribute>());
+    }
+
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public void EveryRouteIsRefusedToGuests(string controller, string route)
+    {
+        var type = Controllers.Single(c => c.Name == controller + "Controller");
+        var scope = new GuestScope(Guid.NewGuid(), new HashSet<string>(), _ => true);
+        var request = new GuestRequest(type.Namespace!, controller, Actions(type).Single(a => Route(a) == route).Name, new Dictionary<string, string?>(), null, null);
+        Assert.Equal(GuestVerdictKind.Deny, GuestAccessRules.Decide(request, scope).Kind);
+    }
+
+    // --- What a check is about -------------------------------------------------
+    [Theory]
+    [InlineData("http://elsewhere", null)]
+    [InlineData("http://elsewhere", "")]
+    [InlineData(null, Other)]
+    [InlineData("", Other)]
+    [InlineData("ftp://x", Other)]
+    [InlineData("http://u:p@x", Other)]
+    [InlineData("http://elsewhere", "short")]
+    public void ACheckNeverMixesWhatIsGivenWithWhatIsSaved(string? url, string? key)
+    {
+        Complete();
+        Assert.False(RequestConfigService.WhatToCheck(url, key, _config.Current(), out var which));
+        Assert.Null(which);
     }
 
     [Fact]
-    public void EveryRouteIsRefusedToGuests()
+    public void ACheckIsOfBothGivenOrBothSaved()
     {
-        var scope = new GuestScope(Guid.NewGuid(), new HashSet<string>(), _ => true);
-        foreach (var action in typeof(RequestsController).GetMethods().Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()))
-        {
-            var request = new GuestRequest(typeof(RequestsController).Namespace!, "Requests", action.Name, new Dictionary<string, string?>(), null, null);
-            Assert.Equal(GuestVerdictKind.Deny, GuestAccessRules.Decide(request, scope).Kind);
-        }
+        Assert.True(RequestConfigService.WhatToCheck(null, string.Empty, _config.Current(), out var which));
+        Assert.Null(which);
+        Complete();
+        Assert.True(RequestConfigService.WhatToCheck(null, null, _config.Current(), out which));
+        Assert.Equal(("http://sonarr:8989", Key), which);
+        Assert.True(RequestConfigService.WhatToCheck("http://other:1/", Other, _config.Current(), out which));
+        Assert.Equal(("http://other:1", Other), which);
     }
 
     [Fact]
@@ -442,11 +490,12 @@ public class RequestConfigTests
         Assert.Equal(errors.Length, errors.Select(e => e.Code).Distinct().Count());
         foreach (var error in errors)
         {
-            var status = RequestsController.StatusOf(error);
+            var status = RequestControllerBase.StatusOf(error);
             Assert.True(status is 400 or 403 or 404 or 409 or 422 or 424 or 429 or 503, $"{error.Code}: {status}");
         }
 
-        Assert.Equal(424, RequestsController.StatusOf(RequestError.TmdbUnavailable));
+        Assert.Equal(424, RequestControllerBase.StatusOf(RequestError.TmdbUnavailable));
+        Assert.Equal(424, RequestControllerBase.StatusOf(RequestError.SonarrUnavailable));
     }
 
     /// <summary>What is logged.</summary>

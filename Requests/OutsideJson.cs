@@ -31,7 +31,8 @@ public sealed class OutsideJson : IDisposable
 
     /// <summary>Creates it, with its own connections.</summary>
     /// <param name="timeout">How long an answer may take, its body included.</param>
-    public OutsideJson(TimeSpan timeout)
+    /// <param name="freshConnections">Whether each request gets a connection of its own: one that is used again may be closed at the other end, and the request then be sent twice.</param>
+    public OutsideJson(TimeSpan timeout, bool freshConnections = false)
     {
         Timeout = timeout;
         _http = new HttpMessageInvoker(new SocketsHttpHandler
@@ -40,7 +41,7 @@ public sealed class OutsideJson : IDisposable
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Brotli,
             ConnectTimeout = TimeSpan.FromSeconds(5),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionLifetime = freshConnections ? TimeSpan.Zero : TimeSpan.FromMinutes(5),
             ActivityHeadersPropagator = null,
         });
     }

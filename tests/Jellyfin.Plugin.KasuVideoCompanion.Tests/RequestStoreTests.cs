@@ -196,6 +196,7 @@ public class RequestStoreTests
             (RequestState.Approved, (w, _) => w.Service.ClaimNext()),
             (RequestState.Sending, (w, r) => w.Service.FinishSend(r.Id, r.AttemptId!.Value, SendOutcome.Sent, 7)),
             (RequestState.Sending, (w, r) => w.Service.ReleaseSend(r.Id, r.AttemptId!.Value)),
+            (RequestState.Sending, (w, r) => w.Service.MarkAsked(r.Id, r.AttemptId!.Value)),
             (RequestState.Sent, (w, r) => w.Service.Complete(r.Id)),
             (RequestState.Sent, (w, r) => w.Service.MarkGone(r.Id)),
             (RequestState.Sending, (w, _) => w.Service.TargetChanged()),

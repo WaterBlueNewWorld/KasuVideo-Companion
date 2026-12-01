@@ -90,6 +90,20 @@ public sealed class FakeServer : IDisposable
                     head.Append(Encoding.ASCII.GetString(buffer, 0, read));
                 }
 
+                // The body, if it says it has one.
+                var length = System.Text.RegularExpressions.Regex.Match(head.ToString(), "Content-Length: (\\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                var end = head.ToString().IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4;
+                while (length.Success && head.Length - end < int.Parse(length.Groups[1].Value, CultureInfo.InvariantCulture))
+                {
+                    var read = await stream.ReadAsync(buffer, _stop.Token).ConfigureAwait(false);
+                    if (read == 0)
+                    {
+                        return;
+                    }
+
+                    head.Append(Encoding.ASCII.GetString(buffer, 0, read));
+                }
+
                 var now = Interlocked.Increment(ref _running);
                 lock (Heads)
                 {

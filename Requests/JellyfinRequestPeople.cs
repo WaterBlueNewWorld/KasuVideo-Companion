@@ -32,6 +32,7 @@ public sealed class JellyfinRequestPeople : IRequestPeople
             policy.AuthenticationProviderId == GuestAuthenticationProvider.ProviderId,
             policy.IsDisabled)
         {
+            Name = user.Username,
             Limits = new ParentalLimits(
                 policy.MaxParentalRating,
                 policy.MaxParentalSubRating,

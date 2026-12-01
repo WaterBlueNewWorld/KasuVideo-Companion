@@ -201,6 +201,33 @@ public sealed class RequestConfigService
         && token.Split('.') is { Length: 3 } parts
         && parts.All(p => p.Length > 0 && p.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'));
 
+    /// <summary>
+    /// Which address and key a check is about: both given, or both saved. Never one of each: an
+    /// address given would get the saved key, whoever answers there.
+    /// </summary>
+    /// <param name="url">The address given, if one was.</param>
+    /// <param name="key">The key given, if one was.</param>
+    /// <param name="saved">The settings.</param>
+    /// <param name="which">The address and key; null when none are saved.</param>
+    /// <returns>False when only one was given, or one that can't be one.</returns>
+    public static bool WhatToCheck(string? url, string? key, RequestConfig saved, out (string Url, string Key)? which)
+    {
+        which = null;
+        if (string.IsNullOrEmpty(url) && string.IsNullOrEmpty(key))
+        {
+            which = saved is { SonarrUrl: { } savedUrl, SonarrKey: { } savedKey } ? (savedUrl, savedKey) : null;
+            return true;
+        }
+
+        if (string.IsNullOrEmpty(url) || string.IsNullOrEmpty(key) || Address(url) is not { } address || !ValidKey(key))
+        {
+            return false;
+        }
+
+        which = (address, key);
+        return true;
+    }
+
     private static bool ValidKey(string key) => key.Length is >= 16 and <= MaxKey && key.All(char.IsAsciiLetterOrDigit);
 
     /// <summary>

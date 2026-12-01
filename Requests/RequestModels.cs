@@ -55,6 +55,12 @@ public sealed record RequestError(string Code)
     /// <summary>TMDB can't be asked just now.</summary>
     public static readonly RequestError TmdbUnavailable = new("tmdb-unavailable");
 
+    /// <summary>Sonarr can't be asked just now.</summary>
+    public static readonly RequestError SonarrUnavailable = new("sonarr-unavailable");
+
+    /// <summary>Only an address, only a key, or one that can't be one.</summary>
+    public static readonly RequestError BadCheck = new("bad-check");
+
     /// <summary>They asked too often.</summary>
     public static readonly RequestError TooManyCalls = new("too-many-requests");
 
@@ -101,6 +107,9 @@ public sealed record RequestSettings(bool Enabled, int MaxPending, SendOptions? 
 /// <param name="IsDisabled">Whether their account is disabled.</param>
 public sealed record RequestPerson(bool IsAdmin, bool IsGuest, bool IsDisabled)
 {
+    /// <summary>Gets their name.</summary>
+    public string? Name { get; init; }
+
     /// <summary>Gets their parental control.</summary>
     public ParentalLimits Limits { get; init; } = ParentalLimits.None;
 }
@@ -142,4 +151,13 @@ public enum SendOutcome
 
     /// <summary>The target had the series already, and not from this send.</summary>
     AlreadyThere,
+
+    /// <summary>The series doesn't have those seasons any more.</summary>
+    SeasonsGone,
+
+    /// <summary>The target never said, and doesn't have it.</summary>
+    NoAnswer,
+
+    /// <summary>The target it went to isn't the one there is now.</summary>
+    TargetChanged,
 }

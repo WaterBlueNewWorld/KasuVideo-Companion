@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 WaterBlueNewWorld
+
+namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
+
+/// <summary>A title a member looks at, with what can be asked for of it.</summary>
+/// <param name="Series">What TMDB says of it.</param>
+/// <param name="Requestable">Whether it can be asked for: TMDB knows its TVDB id, and the target knows that.</param>
+/// <param name="Seasons">The seasons that can be, as the target numbers them; 0 is the specials.</param>
+/// <param name="Rating">Its US rating, as TMDB has it.</param>
+/// <param name="Mine">The caller's own open request for it, if they have one.</param>
+public sealed record TitleView(TmdbSeries Series, bool Requestable, IReadOnlyList<int> Seasons, string? Rating, MyRequest? Mine);
+
+/// <summary>
+/// A request as the one who made it sees it. Where it is, is told in few words: whether the target
+/// has the series already, or why a send failed, is for administrators, and could give away what is in
+/// a library they can't see.
+/// </summary>
+/// <param name="Id">The request.</param>
+/// <param name="TmdbId">The series' TMDB id.</param>
+/// <param name="Title">Its title.</param>
+/// <param name="Year">Its first year, or 0.</param>
+/// <param name="Seasons">The seasons asked for.</param>
+/// <param name="State"><c>pending</c>, <c>approved</c>, <c>declined</c>, <c>cancelled</c>, <c>completed</c> or <c>gone</c>.</param>
+/// <param name="DeclineReason">Why it was declined, if an administrator said.</param>
+/// <param name="CreatedAt">When it was made.</param>
+/// <param name="ChangedAt">When what is told here last changed, as far as it is known: when it was made or ended.</param>
+public sealed record MyRequest(
+    Guid Id,
+    int TmdbId,
+    string Title,
+    int Year,
+    IReadOnlyList<int> Seasons,
+    string State,
+    string? DeclineReason,
+    DateTime CreatedAt,
+    DateTime ChangedAt)
+{
+    /// <summary><paramref name="request"/> as its requester sees it.</summary>
+    /// <param name="request">The request.</param>
+    /// <returns>What they see.</returns>
+    public static MyRequest Of(SeriesRequest request) => new(
+        request.Id,
+        request.TmdbId,
+        request.Title,
+        request.Year,
+        request.Seasons,
+        request.State switch
+        {
+            RequestState.Pending => "pending",
+            RequestState.Declined => "declined",
+            RequestState.Cancelled => "cancelled",
+            RequestState.Completed => "completed",
+            RequestState.Gone => "gone",
+            _ => "approved",
+        },
+        request.DeclineReason,
+        request.CreatedAt,
+        request.IsOpen() ? request.CreatedAt : request.ChangedAt);
+}
+
+/// <summary>A request as administrators see it.</summary>
+/// <param name="Id">The request.</param>
+/// <param name="Revision">Its revision, to decide with.</param>
+/// <param name="RequesterId">Who asked.</param>
+/// <param name="RequesterName">Their name; null when they're gone.</param>
+/// <param name="TmdbId">The series' TMDB id.</param>
+/// <param name="TvdbId">Its TVDB id.</param>
+/// <param name="Title">Its title.</param>
+/// <param name="Year">Its first year, or 0.</param>
+/// <param name="Seasons">The seasons asked for.</param>
+/// <param name="State">Where it is.</param>
+/// <param name="Problem">Why it failed or needs a decision (<see cref="RequestProblems"/>).</param>
+/// <param name="Options">What it was approved with.</param>
+/// <param name="Attempts">How often it was sent.</param>
+/// <param name="LinkedTo">The request it waits for.</param>
+/// <param name="DecidedByName">Who decided on it last.</param>
+/// <param name="DeclineReason">Why it was declined.</param>
+/// <param name="CreatedAt">When it was made.</param>
+/// <param name="ChangedAt">When it last changed.</param>
+public sealed record QueuedRequest(
+    Guid Id,
+    int Revision,
+    Guid RequesterId,
+    string? RequesterName,
+    int TmdbId,
+    int TvdbId,
+    string Title,
+    int Year,
+    IReadOnlyList<int> Seasons,
+    RequestState State,
+    string? Problem,
+    SendOptions? Options,
+    int Attempts,
+    Guid? LinkedTo,
+    string? DecidedByName,
+    string? DeclineReason,
+    DateTime CreatedAt,
+    DateTime ChangedAt);
+
+/// <summary>A page of the administrators' queue.</summary>
+/// <param name="Total">How many there are in all.</param>
+/// <param name="Requests">Those on this page.</param>
+public sealed record QueuePage(int Total, IReadOnlyList<QueuedRequest> Requests);
+
+/// <summary>
+/// Where the parts meet: a title is found (<see cref="RequestCatalogue"/>, parental control
+/// included), its seasons come from the target, and a request is made of what both say. Nothing a
+/// browser sent goes into a request but the title's id and the numbers of the seasons.
+/// </summary>
+public sealed class RequestDesk
+{
+    /// <summary>The most requests on a page of the queue.</summary>
+    public const int LargestPage = 100;
+
+    private readonly RequestCatalogue _catalogue;
+    private readonly RequestService _requests;
+    private readonly ISeriesTarget _target;
+    private readonly Func<RequestConfig> _config;
+    private readonly IRequestPeople _people;
+    private readonly FreshCache<TargetAnswer<LookedUpSeries>> _lookups;
+
+    /// <summary>Creates the desk.</summary>
+    /// <param name="catalogue">What members find.</param>
+    /// <param name="requests">The requests.</param>
+    /// <param name="target">Where they go.</param>
+    /// <param name="config">The settings, keys included.</param>
+    /// <param name="people">Who's who.</param>
+    /// <param name="clock">The time.</param>
+    public RequestDesk(
+        RequestCatalogue catalogue,
+        RequestService requests,
+        ISeriesTarget target,
+        Func<RequestConfig> config,
+        IRequestPeople people,
+        TimeProvider clock)
+    {
+        _catalogue = catalogue;
+        _requests = requests;
+        _target = target;
+        _config = config;
+        _people = people;
+        _lookups = new FreshCache<TargetAnswer<LookedUpSeries>>(clock, TimeSpan.FromMinutes(10), 200);
+    }
+
+    /// <summary>A title, with what can be asked for of it.</summary>
+    /// <param name="callerId">Who looks.</param>
+    /// <param name="tmdbId">Its TMDB id.</param>
+    /// <param name="language">The app's language.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns>The title, or why not.</returns>
+    public async Task<RequestResult<TitleView>> TitleAsync(Guid callerId, int tmdbId, string? language, CancellationToken cancellationToken)
+    {
+        var found = await _catalogue.FindAsync(callerId, tmdbId, language, cancellationToken).ConfigureAwait(false);
+        if (found.Value is not { } title)
+        {
+            return found.Error!;
+        }
+
+        var mine = _requests.Mine(callerId);
+        if (mine.Value is not { } requests)
+        {
+            return mine.Error!;
+        }
+
+        var open = requests.FirstOrDefault(r => r.TmdbId == tmdbId && r.IsOpen());
+        var resolved = await ResolveAsync(title, cancellationToken).ConfigureAwait(false);
+        if (resolved.Value is null && resolved.Error != RequestError.NotRequestable)
+        {
+            return resolved.Error!;
+        }
+
+        return new TitleView(
+            title.Series,
+            resolved.Ok,
+            resolved.Value?.Seasons.ToArray() ?? [],
+            title.Ratings.Ratings.GetValueOrDefault("US"),
+            open is null ? null : MyRequest.Of(open));
+    }
+
+    /// <summary>Asks for seasons of a title. What may be found and what there is, is asked again.</summary>
+    /// <param name="callerId">Who asks.</param>
+    /// <param name="tmdbId">The title's TMDB id.</param>
+    /// <param name="seasons">The seasons.</param>
+    /// <param name="cancellationToken">Stops it, before anything is made.</param>
+    /// <returns>The request, or why not.</returns>
+    public async Task<RequestResult<MyRequest>> CreateAsync(Guid callerId, int tmdbId, IReadOnlyCollection<int>? seasons, CancellationToken cancellationToken)
+    {
+        var found = await _catalogue.FindAsync(callerId, tmdbId, null, cancellationToken).ConfigureAwait(false);
+        if (found.Value is not { } title)
+        {
+            return found.Error!;
+        }
+
+        var resolved = await ResolveAsync(title, cancellationToken).ConfigureAwait(false);
+        if (resolved.Value is not { } series)
+        {
+            return resolved.Error!;
+        }
+
+        var made = _requests.Create(callerId, series, seasons);
+        return made.Value is { } request ? MyRequest.Of(request) : made.Error!;
+    }
+
+    /// <summary>The caller's own requests, newest first.</summary>
+    /// <param name="callerId">Who asks.</param>
+    /// <returns>Their requests, or why not.</returns>
+    public RequestResult<IReadOnlyList<MyRequest>> Mine(Guid callerId)
+    {
+        var mine = _requests.Mine(callerId);
+        return mine.Value is { } requests ? new RequestResult<IReadOnlyList<MyRequest>>(requests.Select(MyRequest.Of).ToArray(), null) : mine.Error!;
+    }
+
+    /// <summary>Takes back a request of one's own.</summary>
+    /// <param name="callerId">Who takes it back.</param>
+    /// <param name="id">The request.</param>
+    /// <returns>The request, or why not.</returns>
+    public RequestResult<MyRequest> Cancel(Guid callerId, Guid id)
+    {
+        var cancelled = _requests.Cancel(callerId, id);
+        return cancelled.Value is { } request ? MyRequest.Of(request) : cancelled.Error!;
+    }
+
+    /// <summary>A page of the requests, for administrators: the open ones oldest first, the closed ones newest first.</summary>
+    /// <param name="adminId">Who asks.</param>
+    /// <param name="closed">Whether the closed ones are wanted.</param>
+    /// <param name="start">How many to pass over.</param>
+    /// <param name="limit">How many at most.</param>
+    /// <returns>The page, or why not.</returns>
+    public RequestResult<QueuePage> Queue(Guid adminId, bool closed, int start, int limit)
+    {
+        var queue = _requests.Queue(adminId);
+        if (queue.Value is not { } all)
+        {
+            return queue.Error!;
+        }
+
+        if (start < 0 || limit is < 1 or > LargestPage)
+        {
+            return RequestError.BadPage;
+        }
+
+        var wanted = closed ? all.Where(r => !r.IsOpen()).OrderByDescending(r => r.ChangedAt).ToArray() : all.Where(r => r.IsOpen()).ToArray();
+        return new QueuePage(wanted.Length, wanted.Skip(start).Take(limit).Select(Seen).ToArray());
+    }
+
+    /// <summary>A decision's request, as administrators see it.</summary>
+    /// <param name="decided">What the decision gave.</param>
+    /// <returns>The request, or why not.</returns>
+    public RequestResult<QueuedRequest> Seen(RequestResult<SeriesRequest> decided) => decided.Value is { } request ? Seen(request) : decided.Error!;
+
+    /// <summary>What a request can be approved with, for administrators.</summary>
+    /// <param name="adminId">Who asks.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns>The choices, or why not.</returns>
+    public async Task<RequestResult<TargetChoices>> ChoicesAsync(Guid adminId, CancellationToken cancellationToken)
+    {
+        if (_requests.Queue(adminId).Error is { } refusal)
+        {
+            return refusal;
+        }
+
+        var choices = await _target.ChoicesAsync(_config(), cancellationToken).ConfigureAwait(false);
+        return choices.Value is { } value ? value : RequestError.SonarrUnavailable;
+    }
+
+    private async Task<RequestResult<ResolvedSeries>> ResolveAsync(TmdbTitle title, CancellationToken cancellationToken)
+    {
+        if (title.TvdbId is not { } tvdbId)
+        {
+            return RequestError.NotRequestable;
+        }
+
+        try
+        {
+            var config = _config();
+            var looked = await _lookups.GetAsync(
+                $"{config.Target} {tvdbId}",
+                () => _target.LookupAsync(config, tvdbId, CancellationToken.None),
+                a => a.Reply is TargetReply.Ok or TargetReply.None,
+                cancellationToken).ConfigureAwait(false);
+            return looked switch
+            {
+                { Reply: TargetReply.None } => RequestError.NotRequestable,
+                { Value.Seasons.Count: 0 } => RequestError.NotRequestable,
+                { Value: { } series } => new ResolvedSeries(title.Series.Id, tvdbId, series.Title, series.Year, series.Seasons),
+                _ => RequestError.SonarrUnavailable,
+            };
+        }
+        catch (RequestStoreException)
+        {
+            return RequestError.StoreUnavailable;
+        }
+    }
+
+    private QueuedRequest Seen(SeriesRequest request) => new(
+        request.Id,
+        request.Revision,
+        request.RequesterId,
+        _people.Find(request.RequesterId)?.Name,
+        request.TmdbId,
+        request.TvdbId,
+        request.Title,
+        request.Year,
+        request.Seasons,
+        request.State,
+        request.Problem,
+        request.Options,
+        request.Attempts,
+        request.LinkedTo,
+        request.DecidedBy is { } by ? _people.Find(by)?.Name : null,
+        request.DeclineReason,
+        request.CreatedAt,
+        request.ChangedAt);
+}
