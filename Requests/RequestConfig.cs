@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 WaterBlueNewWorld
+
+namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
+
+/// <summary>
+/// The settings of series requests, with their keys, in one file of their own
+/// (<c>series-requests-settings.json</c>). Not in the plugin's configuration: Jellyfin hands that
+/// to every administrator and API key, and takes it back changed, so someone could read the keys
+/// or point the target's address (and with it the key) somewhere else.
+/// </summary>
+public sealed record RequestConfig
+{
+    /// <summary>The file's name in the plugin's data folder.</summary>
+    public const string FileName = "series-requests-settings.json";
+
+    /// <summary>The version this companion reads and writes.</summary>
+    public const int Version = 1;
+
+    /// <summary>The most pending requests one person may be allowed.</summary>
+    public const int MostPending = 50;
+
+    /// <summary>What applies until an administrator changes it: off, with nothing set.</summary>
+    public static readonly RequestConfig Initial = new();
+
+    /// <summary>Gets how often it was saved; an administrator's save names the one they saw.</summary>
+    public int Revision { get; init; }
+
+    /// <summary>Gets a value indicating whether series can be requested.</summary>
+    public bool Enabled { get; init; }
+
+    /// <summary>Gets how many pending requests one person may have.</summary>
+    public int MaxPending { get; init; } = RequestSettings.DefaultMaxPending;
+
+    /// <summary>Gets Sonarr's address, without a slash at its end.</summary>
+    public string? SonarrUrl { get; init; }
+
+    /// <summary>Gets Sonarr's API key. It can do anything to that Sonarr, and goes nowhere but its address.</summary>
+    public string? SonarrKey { get; init; }
+
+    /// <summary>Gets TMDB's read token.</summary>
+    public string? TmdbToken { get; init; }
+
+    /// <summary>Gets what an administrator's own request is approved with.</summary>
+    public SendOptions? Defaults { get; init; }
+
+    /// <summary>Gets which target this is: another id whenever the address changes.</summary>
+    public Guid Target { get; init; }
+
+    /// <summary>Gets a value indicating whether everything needed is set.</summary>
+    public bool Complete() => SonarrUrl is not null && SonarrKey is not null && TmdbToken is not null;
+
+    /// <summary>The settings the rules read.</summary>
+    /// <returns>The settings; off while something needed isn't set.</returns>
+    public RequestSettings ToSettings() => new(Enabled && Complete(), MaxPending, Defaults, Target);
+
+    /// <summary>Never its keys: a record would otherwise print them wherever it is logged.</summary>
+    /// <returns>Its revision.</returns>
+    public override string ToString() => $"RequestConfig {Revision}";
+}

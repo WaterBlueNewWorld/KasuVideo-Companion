@@ -46,6 +46,18 @@ public sealed record RequestError(string Code)
     /// <summary>Whoever asked has no account any more.</summary>
     public static readonly RequestError RequesterGone = new("requester-gone");
 
+    /// <summary>The name is too short or too long.</summary>
+    public static readonly RequestError BadQuery = new("bad-query");
+
+    /// <summary>There is no such page.</summary>
+    public static readonly RequestError BadPage = new("bad-page");
+
+    /// <summary>TMDB can't be asked just now.</summary>
+    public static readonly RequestError TmdbUnavailable = new("tmdb-unavailable");
+
+    /// <summary>They asked too often.</summary>
+    public static readonly RequestError TooManyCalls = new("too-many-requests");
+
     /// <summary>The requests can't be read or saved just now.</summary>
     public static readonly RequestError StoreUnavailable = new("store-unavailable");
 }
@@ -73,7 +85,8 @@ public readonly record struct RequestResult<T>(T? Value, RequestError? Error)
 /// <param name="Enabled">Whether series can be requested. Off unless an administrator turns it on.</param>
 /// <param name="MaxPending">How many pending requests one person may have.</param>
 /// <param name="Defaults">What an administrator's own request is approved with; null leaves it pending.</param>
-public sealed record RequestSettings(bool Enabled, int MaxPending, SendOptions? Defaults)
+/// <param name="Target">Which target requests are sent to.</param>
+public sealed record RequestSettings(bool Enabled, int MaxPending, SendOptions? Defaults, Guid Target = default)
 {
     /// <summary>How many pending requests one person may have unless an administrator says otherwise.</summary>
     public const int DefaultMaxPending = 5;
@@ -86,7 +99,17 @@ public sealed record RequestSettings(bool Enabled, int MaxPending, SendOptions? 
 /// <param name="IsAdmin">Whether they're an administrator.</param>
 /// <param name="IsGuest">Whether they're a guest (a guest pass's account).</param>
 /// <param name="IsDisabled">Whether their account is disabled.</param>
-public sealed record RequestPerson(bool IsAdmin, bool IsGuest, bool IsDisabled);
+public sealed record RequestPerson(bool IsAdmin, bool IsGuest, bool IsDisabled)
+{
+    /// <summary>Gets their parental control.</summary>
+    public ParentalLimits Limits { get; init; } = ParentalLimits.None;
+}
+
+/// <summary>What <c>GET /KasuVideo/Requests/Status</c> answers.</summary>
+/// <param name="Enabled">Whether series can be requested.</param>
+/// <param name="Pending">How many pending requests the caller has.</param>
+/// <param name="MaxPending">How many they may have.</param>
+public sealed record RequestStatus(bool Enabled, int Pending, int MaxPending);
 
 /// <summary>Who's who, asked of Jellyfin each time: rights change between a request and its approval.</summary>
 public interface IRequestPeople

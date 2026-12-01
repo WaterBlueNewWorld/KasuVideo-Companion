@@ -28,6 +28,14 @@ public sealed class RequestFile : IRequestFile
     /// <param name="path">Its path.</param>
     public RequestFile(string path) => _path = path;
 
+    /// <summary>Deletes what is saved at <paramref name="path"/>, and what a crash left beside it.</summary>
+    /// <param name="path">The file's path.</param>
+    public static void Delete(string path)
+    {
+        File.Delete(path);
+        File.Delete(path + ".tmp");
+    }
+
     /// <inheritdoc />
     public byte[]? Read()
     {

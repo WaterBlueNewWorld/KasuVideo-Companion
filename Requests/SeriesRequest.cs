@@ -63,7 +63,19 @@ public enum SeriesType
 /// <param name="ProfileId">The target's quality profile.</param>
 /// <param name="RootFolder">The target's root folder.</param>
 /// <param name="Type">The kind of series.</param>
-public sealed record SendOptions(int ProfileId, string RootFolder, SeriesType Type);
+public sealed record SendOptions(int ProfileId, string RootFolder, SeriesType Type)
+{
+    private const int MaxRootFolder = 400;
+
+    /// <summary>Whether they could be a target's options (whether they are, only it knows).</summary>
+    /// <returns>True when they could.</returns>
+    public bool IsValid() =>
+        ProfileId > 0
+        && RootFolder is { Length: <= MaxRootFolder }
+        && !string.IsNullOrWhiteSpace(RootFolder)
+        && !RootFolder.Any(char.IsControl)
+        && Enum.IsDefined(Type);
+}
 
 /// <summary>
 /// A member's request for seasons of a series. Never changed in place: every change is a new
@@ -117,6 +129,9 @@ public sealed record SeriesRequest
 
     /// <summary>Gets what it was approved with.</summary>
     public SendOptions? Options { get; init; }
+
+    /// <summary>Gets the target it was approved for (<see cref="RequestSettings.Target"/>): it is never sent to another.</summary>
+    public Guid? Target { get; init; }
 
     /// <summary>Gets the send that holds it, while <see cref="RequestState.Sending"/>.</summary>
     public Guid? AttemptId { get; init; }

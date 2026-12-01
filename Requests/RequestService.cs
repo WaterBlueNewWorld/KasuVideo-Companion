@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 WaterBlueNewWorld
 
-using System.Globalization;
-using System.Text;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
@@ -10,7 +8,7 @@ namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
 /// <summary>
 /// Series requests' rules: who may ask, who decides, and which state follows which. It reaches
 /// nothing outside: the series comes resolved (<see cref="ResolvedSeries"/>), people are asked of
-/// <see cref="IRequestPeople"/> each time, and sending and watching the library are others' work,
+/// <see cref="RequestGate"/> each time, and sending and watching the library are others' work,
 /// told here through <see cref="ClaimNext"/>, <see cref="FinishSend"/>, <see cref="Complete"/> and
 /// <see cref="MarkGone"/>. Every check that a limit or a duplicate depends on happens under the
 /// store's lock, with the change itself.
@@ -30,29 +28,28 @@ public sealed class RequestService
     public static readonly TimeSpan ClosedKept = TimeSpan.FromDays(90);
 
     private const int MaxTitle = 300;
-    private const int MaxRootFolder = 400;
 
     private readonly RequestStore _store;
-    private readonly IRequestPeople _people;
+    private readonly RequestGate _gate;
     private readonly Func<RequestSettings> _settings;
     private readonly TimeProvider _clock;
     private readonly ILogger<RequestService> _logger;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">Where the requests are kept.</param>
-    /// <param name="people">Who's who.</param>
+    /// <param name="gate">Who may do what.</param>
     /// <param name="settings">The current settings.</param>
     /// <param name="clock">The time.</param>
     /// <param name="logger">Where what happens is logged (ids and states only).</param>
     public RequestService(
         RequestStore store,
-        IRequestPeople people,
+        RequestGate gate,
         Func<RequestSettings> settings,
         TimeProvider clock,
         ILogger<RequestService> logger)
     {
         _store = store;
-        _people = people;
+        _gate = gate;
         _settings = settings;
         _clock = clock;
         _logger = logger;
@@ -76,12 +73,13 @@ public sealed class RequestService
             return RequestError.Off;
         }
 
-        if (Refusal(callerId, out var caller) is { } refusal)
+        var caller = _gate.Member(callerId);
+        if (caller.Value is not { } person)
         {
-            return refusal;
+            return caller.Error!;
         }
 
-        if (series.TmdbId <= 0 || series.TvdbId <= 0 || Clean(series.Title, MaxTitle) is not { } title)
+        if (series.TmdbId <= 0 || series.TvdbId <= 0 || PlainText.Line(series.Title, MaxTitle) is not { } title)
         {
             return RequestError.NotRequestable;
         }
@@ -100,7 +98,7 @@ public sealed class RequestService
                 return (RequestError.AlreadyRequested, false);
             }
 
-            var options = caller.IsAdmin && ValidOptions(settings.Defaults) ? settings.Defaults : null;
+            var options = person.IsAdmin && settings.Defaults?.IsValid() == true ? settings.Defaults : null;
             if (options is null && all.Count(r => r.RequesterId == callerId && r.State == RequestState.Pending) >= settings.MaxPending)
             {
                 return (RequestError.TooMany, false);
@@ -123,7 +121,7 @@ public sealed class RequestService
             all.Add(request);
             if (options is not null)
             {
-                request = Approve(all, request, callerId, options, now);
+                request = Approve(all, request, callerId, options, settings.Target, now);
             }
 
             Trim(all, now);
@@ -132,11 +130,28 @@ public sealed class RequestService
         });
     });
 
+    /// <summary>Whether user <paramref name="callerId"/> may ask, and how many more times.</summary>
+    /// <param name="callerId">The user.</param>
+    /// <returns>Their status, or why not.</returns>
+    public RequestResult<RequestStatus> Status(Guid callerId) => Guarded<RequestStatus>(() =>
+    {
+        if (_gate.Member(callerId).Error is { } refusal)
+        {
+            return refusal;
+        }
+
+        var settings = _settings();
+        return new RequestStatus(
+            settings.Enabled,
+            settings.Enabled ? _store.All().Count(r => r.RequesterId == callerId && r.State == RequestState.Pending) : 0,
+            settings.MaxPending);
+    });
+
     /// <summary>The requests user <paramref name="callerId"/> made.</summary>
     /// <param name="callerId">The user.</param>
     /// <returns>Their requests, newest first.</returns>
     public RequestResult<IReadOnlyList<SeriesRequest>> Mine(Guid callerId) => Guarded<IReadOnlyList<SeriesRequest>>(() =>
-        Refusal(callerId, out _) is { } refusal
+        _gate.Member(callerId).Error is { } refusal
             ? refusal
             : new RequestResult<IReadOnlyList<SeriesRequest>>(_store.All().Where(r => r.RequesterId == callerId).Reverse().ToArray(), null));
 
@@ -145,7 +160,7 @@ public sealed class RequestService
     /// <param name="id">The request.</param>
     /// <returns>The request, or why not.</returns>
     public RequestResult<SeriesRequest> Cancel(Guid callerId, Guid id) => Guarded<SeriesRequest>(() =>
-        Refusal(callerId, out _) is { } refusal
+        _gate.Member(callerId).Error is { } refusal
             ? refusal
             : _store.Update<RequestResult<SeriesRequest>>(all =>
             {
@@ -169,7 +184,7 @@ public sealed class RequestService
     /// <param name="adminId">Who asks.</param>
     /// <returns>The requests, oldest first.</returns>
     public RequestResult<IReadOnlyList<SeriesRequest>> Queue(Guid adminId) => Guarded<IReadOnlyList<SeriesRequest>>(() =>
-        AdminRefusal(adminId) is { } refusal ? refusal : new RequestResult<IReadOnlyList<SeriesRequest>>(_store.All(), null));
+        _gate.Admin(adminId).Error is { } refusal ? refusal : new RequestResult<IReadOnlyList<SeriesRequest>>(_store.All(), null));
 
     /// <summary>
     /// Approves a pending request. When another request is already under way for the series, this
@@ -183,9 +198,9 @@ public sealed class RequestService
     /// <returns>The request, or why not.</returns>
     public RequestResult<SeriesRequest> Approve(Guid adminId, Guid id, int revision, SendOptions? options) =>
         Decide(adminId, id, revision, [RequestState.Pending], (all, request, now) =>
-            !ValidOptions(options) ? RequestError.BadOptions
-            : _people.Find(request.RequesterId) is null ? RequestError.RequesterGone
-            : Approve(all, request, adminId, options!, now));
+            options?.IsValid() != true ? RequestError.BadOptions
+            : !_gate.Exists(request.RequesterId) ? RequestError.RequesterGone
+            : Approve(all, request, adminId, options, _settings().Target, now));
 
     /// <summary>Says no to a request that isn't on its way.</summary>
     /// <param name="adminId">Who declines.</param>
@@ -196,7 +211,7 @@ public sealed class RequestService
     public RequestResult<SeriesRequest> Decline(Guid adminId, Guid id, int revision, string? reason) =>
         Decide(adminId, id, revision, [RequestState.Pending, RequestState.Failed, RequestState.NeedsAdmin], (all, request, now) =>
         {
-            var declined = Put(all, request with { State = RequestState.Declined, DecidedBy = adminId, DeclineReason = Clean(reason, MaxReason) }, now);
+            var declined = Put(all, request with { State = RequestState.Declined, DecidedBy = adminId, DeclineReason = PlainText.Line(reason, MaxReason) }, now);
             Unlink(all, request.Id, now);
             Trim(all, now);
             return declined;
@@ -210,9 +225,9 @@ public sealed class RequestService
     /// <returns>The request, or why not.</returns>
     public RequestResult<SeriesRequest> Retry(Guid adminId, Guid id, int revision, SendOptions? options) =>
         Decide(adminId, id, revision, [RequestState.Failed, RequestState.NeedsAdmin], (all, request, now) =>
-            !ValidOptions(options ?? request.Options) ? RequestError.BadOptions
-            : _people.Find(request.RequesterId) is null ? RequestError.RequesterGone
-            : Approve(all, request, adminId, (options ?? request.Options)!, now));
+            (options ?? request.Options)?.IsValid() != true ? RequestError.BadOptions
+            : !_gate.Exists(request.RequesterId) ? RequestError.RequesterGone
+            : Approve(all, request, adminId, (options ?? request.Options)!, _settings().Target, now));
 
     /// <summary>
     /// Accepts that the series is (or will be) there by other means: nothing is sent, and the
@@ -235,20 +250,28 @@ public sealed class RequestService
     /// <exception cref="RequestStoreException">The requests can't be read or saved; nothing was taken.</exception>
     public SeriesRequest? ClaimNext()
     {
-        if (!_settings().Enabled)
+        var settings = _settings();
+        if (!settings.Enabled)
         {
             return null;
         }
 
         return _store.Update<SeriesRequest?>(all =>
         {
+            // Approved for another target, while or before it was changed: its options aren't this one's.
+            var now = Now;
+            var strangers = all.Where(r => r.State == RequestState.Approved && r.Target != settings.Target).ToArray();
+            foreach (var stranger in strangers)
+            {
+                Put(all, stranger with { State = RequestState.NeedsAdmin, Problem = RequestProblems.TargetChanged, Options = null }, now);
+            }
+
             var busy = all.Where(r => r.State == RequestState.Sending).Select(r => r.TvdbId).ToHashSet();
             if (all.Find(r => r.State == RequestState.Approved && !busy.Contains(r.TvdbId)) is not { } request)
             {
-                return (null, false);
+                return (null, strangers.Length > 0);
             }
 
-            var now = Now;
             var claimed = request with
             {
                 State = RequestState.Sending,
@@ -375,49 +398,6 @@ public sealed class RequestService
             return (before, all.Count != before);
         });
 
-    private static bool ValidOptions(SendOptions? options) =>
-        options is { ProfileId: > 0, RootFolder: { Length: > 0 and <= MaxRootFolder } folder }
-        && !string.IsNullOrWhiteSpace(folder)
-        && !folder.Any(char.IsControl)
-        && Enum.IsDefined(options.Type);
-
-    /// <summary>
-    /// <paramref name="raw"/> as plain text on one line: no control or direction characters, runs
-    /// of spaces made one, at most <paramref name="max"/> characters (never half of a pair).
-    /// </summary>
-    private static string? Clean(string? raw, int max)
-    {
-        var kept = new StringBuilder();
-        foreach (var rune in (raw ?? string.Empty).EnumerateRunes())
-        {
-            if (Rune.IsWhiteSpace(rune) || Rune.IsControl(rune))
-            {
-                if (kept.Length > 0 && kept[^1] != ' ')
-                {
-                    kept.Append(' ');
-                }
-
-                continue;
-            }
-
-            // Direction marks and other invisible ones; the joiners that make up emoji and some scripts stay.
-            if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format && rune.Value is not (0x200C or 0x200D))
-            {
-                continue;
-            }
-
-            if (kept.Length + rune.Utf16SequenceLength > max)
-            {
-                break;
-            }
-
-            kept.Append(rune.ToString());
-        }
-
-        var text = kept.ToString().Trim();
-        return text.Length == 0 ? null : text;
-    }
-
     private static SeriesRequest Put(List<SeriesRequest> all, SeriesRequest changed, DateTime now)
     {
         var next = changed with { Revision = changed.Revision + 1, ChangedAt = now };
@@ -434,7 +414,7 @@ public sealed class RequestService
         }
     }
 
-    private static SeriesRequest Approve(List<SeriesRequest> all, SeriesRequest request, Guid adminId, SendOptions options, DateTime now)
+    private static SeriesRequest Approve(List<SeriesRequest> all, SeriesRequest request, Guid adminId, SendOptions options, Guid target, DateTime now)
     {
         var fresh = request with { DecidedBy = adminId, Problem = null, AttemptId = null, LinkedTo = null };
         var others = all.Where(r => r.Id != request.Id && r.TvdbId == request.TvdbId).ToArray();
@@ -454,7 +434,7 @@ public sealed class RequestService
             Put(all, pending with { State = RequestState.Linked, LinkedTo = request.Id, DecidedBy = adminId }, now);
         }
 
-        return Put(all, fresh with { State = RequestState.Approved, Options = options }, now);
+        return Put(all, fresh with { State = RequestState.Approved, Options = options, Target = target }, now);
     }
 
     /// <summary>What waited for <paramref name="from"/> waits for <paramref name="to"/> instead, as it does now itself.</summary>
@@ -504,7 +484,7 @@ public sealed class RequestService
         RequestState[] from,
         Func<List<SeriesRequest>, SeriesRequest, DateTime, RequestResult<SeriesRequest>> decide) => Guarded<SeriesRequest>(() =>
     {
-        if (AdminRefusal(adminId) is { } refusal)
+        if (_gate.Admin(adminId).Error is { } refusal)
         {
             return refusal;
         }
@@ -535,21 +515,6 @@ public sealed class RequestService
             return (result, result.Ok);
         });
     });
-
-    private RequestError? Refusal(Guid userId, out RequestPerson person)
-    {
-        person = null!;
-        if (userId == Guid.Empty || _people.Find(userId) is not { IsDisabled: false } found)
-        {
-            return RequestError.NoUser;
-        }
-
-        person = found;
-        return found.IsGuest ? RequestError.Guest : null;
-    }
-
-    private RequestError? AdminRefusal(Guid userId) =>
-        Refusal(userId, out var person) ?? (person.IsAdmin ? null : RequestError.NotAdmin);
 
     private RequestResult<T> Guarded<T>(Func<RequestResult<T>> act)
         where T : class

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 WaterBlueNewWorld
 
 using Jellyfin.Plugin.KasuVideoCompanion.Guests;
+using Jellyfin.Plugin.KasuVideoCompanion.Requests;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
@@ -66,5 +67,65 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
 
         // Every pass ends when the server stops: without the companion nothing confines a guest.
         serviceCollection.AddHostedService<GuestPassesOnStop>();
+
+        RegisterRequests(serviceCollection);
+    }
+
+    /// <summary>
+    /// Series requests: the settings and their keys in a file of their own
+    /// (<see cref="RequestConfig"/>), the requests in another, and TMDB behind a client that never
+    /// follows a redirect. Off until an administrator turns them on.
+    /// </summary>
+    private static void RegisterRequests(IServiceCollection serviceCollection)
+    {
+        serviceCollection.AddSingleton<IRequestPeople, JellyfinRequestPeople>();
+        serviceCollection.AddSingleton<IRatingScale, JellyfinRatingScale>();
+        serviceCollection.AddSingleton<RequestGate>();
+        serviceCollection.AddSingleton<UserLimiter>(_ => new UserLimiter(TimeProvider.System));
+        serviceCollection.AddSingleton<RequestConfigService>(services => new RequestConfigService(
+            new RequestFile(Path.Combine(Plugin.Instance!.DataFolderPath, RequestConfig.FileName)),
+            services.GetRequiredService<RequestGate>(),
+            TimeProvider.System,
+            services.GetRequiredService<ILogger<RequestConfigService>>()));
+        serviceCollection.AddSingleton<RequestService>(services =>
+        {
+            var config = services.GetRequiredService<RequestConfigService>();
+            var requests = new RequestService(
+                new RequestStore(new RequestFile(Path.Combine(Plugin.Instance!.DataFolderPath, RequestStore.FileName)), TimeProvider.System),
+                services.GetRequiredService<RequestGate>(),
+                () => config.Current().ToSettings(),
+                TimeProvider.System,
+                services.GetRequiredService<ILogger<RequestService>>());
+            config.Changed += (before, after) =>
+            {
+                if (before.Target != after.Target)
+                {
+                    requests.TargetChanged();
+                }
+            };
+            return requests;
+        });
+        serviceCollection.AddSingleton<TmdbClient>(services =>
+        {
+            var config = services.GetRequiredService<RequestConfigService>();
+            var tmdb = new TmdbClient(new OutsideJson(TimeSpan.FromSeconds(8)), () => config.Current().TmdbToken, TimeProvider.System);
+            config.Changed += (before, after) =>
+            {
+                if (before.TmdbToken != after.TmdbToken)
+                {
+                    tmdb.Forget();
+                }
+            };
+            return tmdb;
+        });
+        serviceCollection.AddSingleton<RequestCatalogue>(services =>
+        {
+            var config = services.GetRequiredService<RequestConfigService>();
+            return new RequestCatalogue(
+                services.GetRequiredService<TmdbClient>(),
+                services.GetRequiredService<RequestGate>(),
+                services.GetRequiredService<IRatingScale>(),
+                () => config.Current().ToSettings());
+        });
     }
 }

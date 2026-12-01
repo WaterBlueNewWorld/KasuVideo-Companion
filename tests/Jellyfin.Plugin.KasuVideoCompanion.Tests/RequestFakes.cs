@@ -87,7 +87,7 @@ public sealed class RequestWorld
     public RequestService Open()
     {
         Store = new RequestStore(File, Clock);
-        return Service = new RequestService(Store, People, () => Settings, Clock, NullLogger<RequestService>.Instance);
+        return Service = new RequestService(Store, new RequestGate(People), () => Settings, Clock, NullLogger<RequestService>.Instance);
     }
 
     public SeriesRequest Make(Guid who, int tvdb = 100, params int[] seasons)

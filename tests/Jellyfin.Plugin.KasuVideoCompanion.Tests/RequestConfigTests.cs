@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 WaterBlueNewWorld
+
+using System.Reflection;
+using System.Text.Json;
+using Jellyfin.Plugin.KasuVideoCompanion.Api;
+using Jellyfin.Plugin.KasuVideoCompanion.Guests;
+using Jellyfin.Plugin.KasuVideoCompanion.Requests;
+using MediaBrowser.Common.Api;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc.Routing;
+using Microsoft.Extensions.Logging;
+using static Jellyfin.Plugin.KasuVideoCompanion.Tests.RequestWorld;
+
+namespace Jellyfin.Plugin.KasuVideoCompanion.Tests;
+
+/// <summary>The settings of series requests, and that their keys go nowhere.</summary>
+public class RequestConfigTests
+{
+    private const string Key = "0123456789abcdef0123456789abcdef";
+    private const string Other = "ffffffffffffffffffffffffffffffff";
+    private const string Token = "eyJhbGci.eyJzdWIi.c2ln_x-y";
+    private readonly RequestWorld _world = new();
+    private readonly FakeRequestFile _file = new();
+    private readonly Lines _log = new();
+    private RequestConfigService _config;
+
+    public RequestConfigTests() => _config = Open();
+
+    private RequestConfigService Open() => _config = new RequestConfigService(_file, new RequestGate(_world.People), _world.Clock, _log);
+
+    private RequestConfigInput Input(Action<RequestConfigInput>? change = null)
+    {
+        var now = _config.Current();
+        var input = new RequestConfigInput { Revision = now.Revision, Enabled = now.Enabled, MaxPending = now.MaxPending, SonarrUrl = now.SonarrUrl, Defaults = now.Defaults };
+        change?.Invoke(input);
+        return input;
+    }
+
+    private RequestConfigView Save(Action<RequestConfigInput>? change = null)
+    {
+        var saved = _config.Save(Admin, Input(change));
+        Assert.Null(saved.Error);
+        Assert.Null(saved.Problems);
+        return saved.View!;
+    }
+
+    private RequestConfigView Complete() => Save(i =>
+    {
+        (i.Enabled, i.SonarrUrl, i.SonarrKey, i.TmdbToken) = (true, "http://sonarr:8989", Key, Token);
+    });
+
+    private string Problem(string name, Action<RequestConfigInput> change)
+    {
+        var before = _file.Text;
+        var saved = _config.Save(Admin, Input(change));
+        Assert.Null(saved.View);
+        Assert.Equal(before, _file.Text);
+        return Assert.Contains(name, saved.Problems!);
+    }
+
+    [Fact]
+    public void ItIsOffAndEmptyUntilSet()
+    {
+        Assert.Equal(new RequestConfigView(0, false, 5, null, false, false, null), _config.Get(Admin).Value);
+        Assert.False(_config.Current().ToSettings().Enabled);
+        Assert.Equal(0, _file.Writes);
+    }
+
+    [Fact]
+    public void WhatIsSavedComesBackButNeverTheKeys()
+    {
+        var view = Complete();
+        Assert.Equal(new RequestConfigView(1, true, 5, "http://sonarr:8989", true, true, null), view);
+        Assert.Equal(view, _config.Get(Admin).Value);
+        var answered = JsonSerializer.Serialize(view) + JsonSerializer.Serialize(_config.Get(Admin).Value) + JsonSerializer.Serialize(_config.Save(Admin, Input()));
+        Assert.DoesNotContain(Key, answered, StringComparison.Ordinal);
+        Assert.DoesNotContain(Token, answered, StringComparison.Ordinal);
+        Open();
+        Assert.Equal((Key, Token), (_config.Current().SonarrKey, _config.Current().TmdbToken));
+    }
+
+    [Fact]
+    public void TheKeysAreNeverInTextOrTheLog()
+    {
+        Complete();
+        _file.WriteFails = new IOException("full");
+        _config.Save(Admin, Input(i => i.SonarrKey = Other));
+        _file.WriteFails = null;
+        _file.Text = _file.Text.Replace("\"MaxPending\": 5", "\"MaxPending\": \"" + Key + "\"", StringComparison.Ordinal);
+        Open();
+        _config.Get(Admin);
+        var text = $"{RequestConfig.Initial with { SonarrKey = Key, TmdbToken = Token }}";
+        Assert.DoesNotContain(Key, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(Token, text, StringComparison.Ordinal);
+        Assert.NotEmpty(_log.Written);
+        Assert.DoesNotContain(_log.Written, l => l.Contains(Other, StringComparison.Ordinal) || l.Contains(Token, StringComparison.Ordinal) || l.Contains("sonarr:8989", StringComparison.Ordinal));
+        Assert.DoesNotContain(_log.Written, l => l.Contains(Key, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void OnlyAdministratorsWhoAreUsersReadOrChangeThem()
+    {
+        Complete();
+        var before = _file.Text;
+        foreach (var (who, error) in new[] { (Guid.Empty, RequestError.NoUser), (Nobody, RequestError.NoUser), (Disabled, RequestError.NoUser), (Guest, RequestError.Guest), (Mika, RequestError.NotAdmin) })
+        {
+            Assert.Equal(error, _config.Get(who).Error);
+            Assert.Equal(error, _config.Save(who, Input()).Error);
+            Assert.Equal(error, _config.Forget(who, RequestKey.Sonarr).Error);
+            Assert.Equal(error, _config.Forget(who, RequestKey.Tmdb).Error);
+        }
+
+        Assert.Equal(before, _file.Text);
+    }
+
+    [Fact]
+    public void ASaveIsOnWhatTheAdministratorSaw()
+    {
+        Complete();
+        foreach (var revision in new[] { 0, 2, -1 })
+        {
+            Assert.Equal(RequestError.Changed, _config.Save(Admin, Input(i => i.Revision = revision)).Error);
+        }
+
+        Assert.Equal(2, Save().Revision);
+    }
+
+    [Fact]
+    public async Task TwoSavesAtOnceAreOne()
+    {
+        Complete();
+        var input = Input();
+        var saves = await Task.WhenAll(Enumerable.Range(0, 30).Select(_ => Task.Run(() => _config.Save(Admin, input))));
+        Assert.Single(saves, s => s.View is not null);
+    }
+
+    [Fact]
+    public void AnEmptyKeyKeepsTheSavedOne()
+    {
+        Complete();
+        Save(i => (i.SonarrKey, i.TmdbToken) = (string.Empty, string.Empty));
+        Assert.Equal((Key, Token), (_config.Current().SonarrKey, _config.Current().TmdbToken));
+        Save(i => i.SonarrKey = Other);
+        Assert.Equal((Other, Token), (_config.Current().SonarrKey, _config.Current().TmdbToken));
+        Save(i => i.TmdbToken = "x.y.z");
+        Assert.Equal((Other, "x.y.z"), (_config.Current().SonarrKey, _config.Current().TmdbToken));
+    }
+
+    [Theory]
+    [InlineData("http://elsewhere:8989")]
+    [InlineData("https://sonarr:8989")]
+    [InlineData("http://sonarr:8990")]
+    [InlineData("http://sonarr:8989/base")]
+    public void AnotherAddressNeverGetsTheSavedKey(string url)
+    {
+        Complete();
+        Problem("Enabled", i => i.SonarrUrl = url);
+        Assert.Equal(Key, _config.Current().SonarrKey);
+        var view = Save(i => (i.SonarrUrl, i.Enabled) = (url, false));
+        Assert.False(view.HasSonarrKey);
+        Assert.Null(_config.Current().SonarrKey);
+        Assert.Equal(Token, _config.Current().TmdbToken);
+
+        // Nor does it come back with the old address.
+        Assert.False(Save(i => i.SonarrUrl = "http://sonarr:8989").HasSonarrKey);
+    }
+
+    [Fact]
+    public void NoAddressKeepsNoKeyEvenIfOneIsGiven()
+    {
+        Complete();
+        var view = Save(i => (i.SonarrUrl, i.SonarrKey, i.Enabled) = (null, Other, false));
+        Assert.Equal((null, false), (view.SonarrUrl, view.HasSonarrKey));
+    }
+
+    [Theory]
+    [InlineData("http://sonarr:8989/")]
+    [InlineData(" http://sonarr:8989 ")]
+    [InlineData("HTTP://SONARR:8989")]
+    public void TheSameAddressWrittenOtherwiseIsTheSame(string url)
+    {
+        Complete();
+        var target = _config.Current().Target;
+        Assert.True(Save(i => i.SonarrUrl = url).HasSonarrKey);
+        Assert.Equal((target, "http://sonarr:8989"), (_config.Current().Target, _config.Current().SonarrUrl));
+    }
+
+    [Fact]
+    public void AnotherAddressIsAnotherTargetWithoutTheOldOnesDefaults()
+    {
+        Complete();
+        Save(i => i.Defaults = Options);
+        var before = _config.Current();
+        Save(i => (i.SonarrUrl, i.SonarrKey) = ("http://other:8989", Other));
+        var after = _config.Current();
+        Assert.NotEqual(before.Target, after.Target);
+        Assert.NotEqual(Guid.Empty, after.Target);
+        Assert.Null(after.Defaults);
+        Save(i => i.SonarrKey = Key);
+        Assert.Equal(after.Target, _config.Current().Target);
+    }
+
+    [Theory]
+    [InlineData("sonarr:8989")]
+    [InlineData("ftp://sonarr")]
+    [InlineData("file:///etc/passwd")]
+    [InlineData("http://")]
+    [InlineData("http://user:pw@sonarr")]
+    [InlineData("http://user@sonarr")]
+    [InlineData("http://@sonarr")]
+    [InlineData("http://sonarr\\@elsewhere")]
+    [InlineData("http://sonarr/?a=b")]
+    [InlineData("http://sonarr/?")]
+    [InlineData("http://sonarr/#a")]
+    [InlineData("http://sonarr/#")]
+    [InlineData("/sonarr")]
+    [InlineData("javascript:alert(1)")]
+    public void WhatIsntAnAddressIsRefused(string url) => Problem("SonarrUrl", i => i.SonarrUrl = url);
+
+    [Fact]
+    public void ATooLongAddressIsRefused()
+    {
+        Problem("SonarrUrl", i => i.SonarrUrl = "http://sonarr/" + new string('a', 500));
+        Assert.Equal("http://192.168.1.5:8989/base", Save(i => i.SonarrUrl = "http://192.168.1.5:8989/base/").SonarrUrl);
+    }
+
+    [Theory]
+    [InlineData("short")]
+    [InlineData("0123456789abcdef 0123456789abcdef")]
+    [InlineData("0123456789abcdef\r\nX-Other: 1")]
+    [InlineData("0123456789abcdef0123456789abcde\u00E9")]
+    public void WhatIsntAKeyIsRefused(string key) => Problem("SonarrKey", i => i.SonarrKey = key);
+
+    [Fact]
+    public void ATooLongKeyIsRefused() => Problem("SonarrKey", i => i.SonarrKey = new string('a', 129));
+
+    [Theory]
+    [InlineData("0123456789abcdef0123456789abcdef")]
+    [InlineData("a.b")]
+    [InlineData("a.b.c.d")]
+    [InlineData("a..c")]
+    [InlineData("a.b.c\r\nX: 1")]
+    [InlineData("a.b.c=")]
+    [InlineData("a b.c.d")]
+    public void OnlyAReadTokenIsTaken(string token) => Problem("TmdbToken", i => i.TmdbToken = token);
+
+    [Fact]
+    public void ATooLongTokenIsRefused()
+    {
+        Assert.False(RequestConfigService.ValidToken("a.b." + new string('c', 1021)));
+        Assert.True(RequestConfigService.ValidToken("a.b." + new string('c', 1020)));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(51)]
+    public void TheLimitHasItsRange(int pending) => Problem("MaxPending", i => i.MaxPending = pending);
+
+    [Fact]
+    public void BothEndsOfTheRangeAreFine()
+    {
+        Assert.Equal(0, Save(i => i.MaxPending = 0).MaxPending);
+        Assert.Equal(50, Save(i => i.MaxPending = 50).MaxPending);
+    }
+
+    [Fact]
+    public void ItTurnsOnOnlyWhenEverythingIsSet()
+    {
+        Problem("Enabled", i => i.Enabled = true);
+        Problem("Enabled", i => (i.Enabled, i.SonarrUrl, i.SonarrKey) = (true, "http://sonarr", Key));
+        Problem("Enabled", i => (i.Enabled, i.SonarrUrl, i.TmdbToken) = (true, "http://sonarr", Token));
+        Problem("Enabled", i => (i.Enabled, i.SonarrKey, i.TmdbToken) = (true, Key, Token));
+        Complete();
+        Assert.Equal((true, 5), (_config.Current().ToSettings().Enabled, _config.Current().ToSettings().MaxPending));
+    }
+
+    [Fact]
+    public void EnabledWithSomethingMissingIsOff()
+    {
+        var all = new RequestConfig { Enabled = true, SonarrUrl = "http://a", SonarrKey = Key, TmdbToken = Token, Target = Guid.NewGuid() };
+        Assert.True(all.ToSettings().Enabled);
+        Assert.False((all with { SonarrUrl = null }).ToSettings().Enabled);
+        Assert.False((all with { SonarrKey = null }).ToSettings().Enabled);
+        Assert.False((all with { TmdbToken = null }).ToSettings().Enabled);
+        Assert.False((all with { Enabled = false }).ToSettings().Enabled);
+        Assert.Equal(all.Target, all.ToSettings().Target);
+    }
+
+    [Fact]
+    public void DefaultsThatArentAreRefused()
+    {
+        Complete();
+        Problem("Defaults", i => i.Defaults = Options with { ProfileId = 0 });
+        Problem("Defaults", i => i.Defaults = Options with { RootFolder = null! });
+        Assert.Equal(Options, Save(i => i.Defaults = Options).Defaults);
+        Assert.Equal(Options, _config.Current().ToSettings().Defaults);
+        Assert.Null(Save(i => i.Defaults = null).Defaults);
+    }
+
+    [Fact]
+    public void AForgottenKeyTurnsItOff()
+    {
+        Complete();
+        var view = _config.Forget(Admin, RequestKey.Sonarr).View!;
+        Assert.Equal((false, false, true), (view.Enabled, view.HasSonarrKey, view.HasTmdbToken));
+        Assert.DoesNotContain(Key, _file.Text, StringComparison.Ordinal);
+        view = _config.Forget(Admin, RequestKey.Tmdb).View!;
+        Assert.Equal((false, false, 3), (view.HasSonarrKey, view.HasTmdbToken, view.Revision));
+        Assert.DoesNotContain(Token, _file.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ASaveThatFailsChangesNothing()
+    {
+        Complete();
+        _file.WriteFails = new IOException();
+        var told = 0;
+        _config.Changed += (_, _) => told++;
+        Assert.Equal(RequestError.StoreUnavailable, _config.Save(Admin, Input(i => i.SonarrKey = Other)).Error);
+        Assert.Equal(RequestError.StoreUnavailable, _config.Forget(Admin, RequestKey.Tmdb).Error);
+        Assert.Equal((Key, Token, 0), (_config.Current().SonarrKey, _config.Current().TmdbToken, told));
+    }
+
+    [Theory]
+    [InlineData("\"MaxPending\": 5", "\"MaxPending\": 5000")]
+    [InlineData("\"SonarrUrl\": \"http://sonarr:8989\"", "\"SonarrUrl\": \"http://u:p@sonarr:8989\"")]
+    [InlineData("\"SonarrUrl\": \"http://sonarr:8989\"", "\"SonarrUrl\": \"file:///x\"")]
+    [InlineData("\"SonarrKey\": \"0123456789abcdef", "\"SonarrKey\": \"\\r\\n0123456789abcdef")]
+    [InlineData("\"TmdbToken\": \"eyJ", "\"TmdbToken\": \"\\n.eyJ")]
+    [InlineData("\"Defaults\": null", "\"Defaults\": {\"ProfileId\": 0, \"RootFolder\": \"/tv\", \"Type\": \"Anime\"}")]
+    public void ASpoiltFileIsUnavailableAndNotWrittenOver(string from, string to)
+    {
+        Complete();
+        Assert.Contains(from, _file.Text, StringComparison.Ordinal);
+        _file.Text = _file.Text.Replace(from, to, StringComparison.Ordinal);
+        var spoilt = _file.Text;
+        Open();
+        Assert.Throws<RequestStoreException>(() => _config.Current());
+        Assert.Equal(RequestError.StoreUnavailable, _config.Get(Admin).Error);
+        Assert.Equal(RequestError.StoreUnavailable, _config.Save(Admin, new RequestConfigInput { Revision = 1 }).Error);
+        Assert.Equal(spoilt, _file.Text);
+    }
+
+    // --- Told to the rest -----------------------------------------------------
+    [Fact]
+    public void AChangeIsToldWithBothSides()
+    {
+        var told = new List<(RequestConfig Before, RequestConfig After)>();
+        _config.Changed += (before, after) => told.Add((before, after));
+        Complete();
+        _config.Forget(Admin, RequestKey.Tmdb);
+        _config.Save(Admin, new RequestConfigInput { Revision = 99 });
+        Assert.Equal([(0, 1), (1, 2)], told.Select(t => (t.Before.Revision, t.After.Revision)));
+    }
+
+    [Fact]
+    public void AFailureToTellDoesntUndoTheSave()
+    {
+        _config.Changed += (_, _) => throw new RequestStoreException("no");
+        Assert.Equal(1, Complete().Revision);
+    }
+
+    [Fact]
+    public void WhatWasApprovedForAnotherTargetIsNeverSent()
+    {
+        // Even when the requests weren't told that the target changed.
+        _world.Settings = _world.Settings with { Target = Guid.NewGuid() };
+        var mine = _world.Reach(RequestState.Approved);
+        Assert.Equal(_world.Settings.Target, mine.Target);
+        _world.Settings = _world.Settings with { Target = Guid.NewGuid() };
+        Assert.Null(_world.Service.ClaimNext());
+        var after = _world.Get(mine.Id);
+        Assert.Equal((RequestState.NeedsAdmin, RequestProblems.TargetChanged, null), (after.State, after.Problem, after.Options));
+        Assert.Equal(RequestError.BadOptions, _world.Service.Retry(Admin, after.Id, after.Revision, null).Error);
+        var again = _world.Ok(_world.Service.Retry(Admin, after.Id, after.Revision, Options));
+        Assert.Equal(_world.Settings.Target, again.Target);
+        _world.Claim(mine.Id);
+    }
+
+    [Fact]
+    public void AStrangersPlaceIsTakenByTheNext()
+    {
+        var first = _world.Reach(RequestState.Approved);
+        _world.Settings = _world.Settings with { Target = Guid.NewGuid() };
+        var second = _world.Approve(_world.Make(Rin, 200));
+        _world.Claim(second.Id);
+        Assert.Equal(RequestState.NeedsAdmin, _world.Get(first.Id).State);
+    }
+
+    [Fact]
+    public void AnAdministratorsOwnIsForTheTargetOfThatMoment()
+    {
+        _world.Settings = new RequestSettings(true, 5, Options, Guid.NewGuid());
+        Assert.Equal(_world.Settings.Target, _world.Make(Admin).Target);
+    }
+
+    [Fact]
+    public void TheStatusSaysHowManyMore()
+    {
+        _world.Make(Mika, 1);
+        _world.Make(Rin, 2);
+        _world.Approve(_world.Make(Mika, 3));
+        Assert.Equal(new RequestStatus(true, 1, 5), _world.Service.Status(Mika).Value);
+        Assert.Equal(RequestError.Guest, _world.Service.Status(Guest).Error);
+        Assert.Equal(RequestError.NoUser, _world.Service.Status(Guid.Empty).Error);
+        _world.Settings = _world.Settings with { Enabled = false };
+        Assert.Equal(new RequestStatus(false, 0, 5), _world.Service.Status(Mika).Value);
+    }
+
+    // --- The routes -----------------------------------------------------------
+    [Fact]
+    public void EveryRouteNeedsASignInAndTheSettingsAnAdministrator()
+    {
+        var actions = typeof(RequestsController).GetMethods().Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
+        Assert.Equal(8, actions.Length);
+        foreach (var action in actions)
+        {
+            var template = action.GetCustomAttribute<HttpMethodAttribute>()!.Template!;
+            var authorize = Assert.Single(action.GetCustomAttributes<AuthorizeAttribute>());
+            var admins = template.StartsWith("Settings", StringComparison.Ordinal) || template.StartsWith("Check", StringComparison.Ordinal);
+            Assert.Equal(admins ? Policies.RequiresElevation : null, authorize.Policy);
+            Assert.Empty(action.GetCustomAttributes<AllowAnonymousAttribute>());
+        }
+    }
+
+    [Fact]
+    public void EveryRouteIsRefusedToGuests()
+    {
+        var scope = new GuestScope(Guid.NewGuid(), new HashSet<string>(), _ => true);
+        foreach (var action in typeof(RequestsController).GetMethods().Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()))
+        {
+            var request = new GuestRequest(typeof(RequestsController).Namespace!, "Requests", action.Name, new Dictionary<string, string?>(), null, null);
+            Assert.Equal(GuestVerdictKind.Deny, GuestAccessRules.Decide(request, scope).Kind);
+        }
+    }
+
+    [Fact]
+    public void EveryRefusalHasItsStatusAndNoneIsASignOut()
+    {
+        var errors = typeof(RequestError).GetFields(BindingFlags.Public | BindingFlags.Static).Select(f => (RequestError)f.GetValue(null)!).ToArray();
+        Assert.Equal(errors.Length, errors.Select(e => e.Code).Distinct().Count());
+        foreach (var error in errors)
+        {
+            var status = RequestsController.StatusOf(error);
+            Assert.True(status is 400 or 403 or 404 or 409 or 422 or 424 or 429 or 503, $"{error.Code}: {status}");
+        }
+
+        Assert.Equal(424, RequestsController.StatusOf(RequestError.TmdbUnavailable));
+    }
+
+    /// <summary>What is logged.</summary>
+    private sealed class Lines : ILogger<RequestConfigService>
+    {
+        public List<string> Written { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Written.Add(formatter(state, exception) + exception);
+    }
+}
+
+/// <summary>How often one user may do something.</summary>
+public class UserLimiterTests
+{
+    private readonly FakeClock _clock = new();
+
+    [Fact]
+    public void AMinutesWorthAndNoMore()
+    {
+        var limiter = new UserLimiter(_clock);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(0, limiter.Wait(Mika, "a", 3));
+            _clock.Advance(TimeSpan.FromSeconds(10));
+        }
+
+        Assert.Equal(30, limiter.Wait(Mika, "a", 3));
+        Assert.Equal(0, limiter.Wait(Rin, "a", 3));
+        Assert.Equal(0, limiter.Wait(Mika, "b", 3));
+        _clock.Advance(TimeSpan.FromMilliseconds(500));
+        Assert.Equal(30, limiter.Wait(Mika, "a", 3));
+        _clock.Advance(TimeSpan.FromMilliseconds(29_499));
+        Assert.Equal(1, limiter.Wait(Mika, "a", 3));
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(0, limiter.Wait(Mika, "a", 3));
+        Assert.True(limiter.Wait(Mika, "a", 3) > 0);
+    }
+
+    [Fact]
+    public async Task TheLimitHoldsWhenManyAskAtOnce()
+    {
+        var limiter = new UserLimiter(_clock);
+        var waits = await Task.WhenAll(Enumerable.Range(0, 100).Select(_ => Task.Run(() => limiter.Wait(Mika, "a", 20))));
+        Assert.Equal(20, waits.Count(w => w == 0));
+    }
+}
+
+/// <summary>Uninstalling and deleting.</summary>
+public class RequestFileDeleteTests
+{
+    [Fact]
+    public void TheFileGoesWithWhatACrashLeftBesideIt()
+    {
+        var folder = Directory.CreateTempSubdirectory("kasu-requests-").FullName;
+        try
+        {
+            var path = Path.Combine(folder, RequestConfig.FileName);
+            File.WriteAllText(path, "keys");
+            File.WriteAllText(path + ".tmp", "keys");
+            File.WriteAllText(Path.Combine(folder, RequestStore.FileName), "requests");
+            RequestFile.Delete(path);
+            RequestFile.Delete(path);
+            Assert.Equal([RequestStore.FileName], Directory.GetFiles(folder).Select(Path.GetFileName));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+}

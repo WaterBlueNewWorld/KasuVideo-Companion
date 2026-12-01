@@ -21,16 +21,16 @@ public class RequestStoreTests
         "7",
         "{}",
         "{\"Version\":1}",
-        "{\"Version\":1,\"Requests\":null}",
-        "{\"Version\":1,\"Requests\":[null]}",
-        "{\"Version\":1,\"Requests\":[{}]}",
-        "{\"Version\":0,\"Requests\":[]}",
-        "{\"Version\":-1,\"Requests\":[]}",
-        "{\"Version\":\"1\",\"Requests\":[]}",
-        "{\"Version\":1.5,\"Requests\":[]}",
-        "{\"Version\":2,\"Requests\":[]}",
+        "{\"Version\":1,\"Content\":null}",
+        "{\"Version\":1,\"Content\":[null]}",
+        "{\"Version\":1,\"Content\":[{}]}",
+        "{\"Version\":0,\"Content\":[]}",
+        "{\"Version\":-1,\"Content\":[]}",
+        "{\"Version\":\"1\",\"Content\":[]}",
+        "{\"Version\":1.5,\"Content\":[]}",
+        "{\"Version\":2,\"Content\":[]}",
         "{\"Version\":2}",
-        "{\"Requests\":[]}",
+        "{\"Content\":[]}",
     };
 
     [Fact]
@@ -45,8 +45,9 @@ public class RequestStoreTests
     [MemberData(nameof(NotRequests))]
     public void WhatIsntTheRequestsMakesThemUnavailableAndIsNeverWrittenOver(string content)
     {
+        // Without the cause, which might quote what the file holds.
         var world = new RequestWorld { File = { Text = content } };
-        Assert.Throws<RequestStoreException>(() => world.Store.All());
+        Assert.Null(Assert.Throws<RequestStoreException>(() => world.Store.All()).InnerException);
         Assert.Equal(RequestError.StoreUnavailable, world.Service.Create(RequestWorld.Mika, RequestWorld.Series(), [1]).Error);
         Assert.Throws<RequestStoreException>(() => world.Service.ClaimNext());
         Assert.Equal(0, world.File.Writes);
@@ -56,7 +57,7 @@ public class RequestStoreTests
     [Fact]
     public void ANewerCompanionsRequestsAreLeftAloneWhateverTheirShape()
     {
-        var world = new RequestWorld { File = { Text = "{\"Version\":2,\"Requests\":{\"other\":\"shape\"}}" } };
+        var world = new RequestWorld { File = { Text = "{\"Version\":2,\"Content\":{\"other\":\"shape\"}}" } };
         var refused = Assert.Throws<RequestStoreException>(() => world.Store.All());
         Assert.Contains("newer", refused.Message, StringComparison.Ordinal);
     }
@@ -98,7 +99,7 @@ public class RequestStoreTests
         var before = world.File.Reads;
         Assert.Throws<RequestStoreException>(() => world.Store.All());
         Assert.Throws<RequestStoreException>(() => world.Store.All());
-        world.Clock.Advance(RequestStore.RetryEvery - TimeSpan.FromMilliseconds(1));
+        world.Clock.Advance(SavedState<SeriesRequest[]>.RetryEvery - TimeSpan.FromMilliseconds(1));
         world.File.ReadFails = null;
         Assert.Throws<RequestStoreException>(() => world.Store.All());
         Assert.Equal(before + 1, world.File.Reads);
@@ -151,6 +152,7 @@ public class RequestStoreTests
         var read = world.Store.All();
         world.Make(RequestWorld.Mika);
         Assert.Empty(read);
+        Assert.False(world.Store.All() is SeriesRequest[], "what is stored could be changed through it");
         List<SeriesRequest>? kept = null;
         world.Store.Update(all =>
         {

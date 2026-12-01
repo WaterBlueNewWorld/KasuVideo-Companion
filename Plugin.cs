@@ -3,6 +3,7 @@
 
 using Jellyfin.Plugin.KasuVideoCompanion.Configuration;
 using Jellyfin.Plugin.KasuVideoCompanion.Guests;
+using Jellyfin.Plugin.KasuVideoCompanion.Requests;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Model.Serialization;
@@ -45,10 +46,21 @@ public class Plugin : BasePlugin<PluginConfiguration>
 
     /// <summary>
     /// Uninstalling ends every guest pass, which deletes every guest's account: without the
-    /// companion nothing would confine their tokens.
+    /// companion nothing would confine their tokens. The keys of series requests go too, whether or
+    /// not the companion ever used them; the requests stay, for when it is installed again.
     /// </summary>
     public override void OnUninstalling()
     {
+        // The keys first: ending the passes may fail.
+        try
+        {
+            RequestFile.Delete(Path.Combine(DataFolderPath, RequestConfig.FileName));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Nothing more can be done about it here, and the passes have to end.
+        }
+
         GuestPassService.Current?.EndAllAsync(EndReasons.Uninstalled).GetAwaiter().GetResult();
         base.OnUninstalling();
     }
