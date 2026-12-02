@@ -21,7 +21,8 @@ public sealed record TargetShowSeason(int Number, bool Monitored, bool MoreToCom
 /// <param name="Monitored">Whether the target looks for it.</param>
 /// <param name="FileId">Its file's id, if it has one.</param>
 /// <param name="AirsAt">When it airs or aired, if known.</param>
-public sealed record TargetEpisode(int Id, int Number, bool Monitored, int? FileId, DateTime? AirsAt);
+/// <param name="Title">Its title, if it has one.</param>
+public sealed record TargetEpisode(int Id, int Number, bool Monitored, int? FileId, DateTime? AirsAt, string? Title = null);
 
 /// <summary>An episode's file as the target describes it.</summary>
 /// <param name="Id">The file's id there.</param>

@@ -59,10 +59,16 @@ public sealed record ReportPage(int Total, IReadOnlyList<QueuedReport> Reports);
 /// <param name="Missing">The numbers of those aired, monitored and without a file.</param>
 /// <param name="MoreToCome">Whether an episode of it is still to air.</param>
 /// <param name="Unmonitored">
-/// In a season Sonarr looks for, the numbers of those aired and without a file that it doesn't look for:
-/// maybe on purpose, so they are looked for only when an administrator says so.
+/// In a season Sonarr looks for, those aired and without a file that it doesn't look for: maybe on
+/// purpose, so they are looked for only when an administrator says so.
 /// </param>
-public sealed record SeasonFacts(int Number, bool Monitored, int Episodes, int Aired, int Files, IReadOnlyList<int> Missing, bool MoreToCome, IReadOnlyList<int> Unmonitored);
+public sealed record SeasonFacts(int Number, bool Monitored, int Episodes, int Aired, int Files, IReadOnlyList<int> Missing, bool MoreToCome, IReadOnlyList<UnmonitoredEpisode> Unmonitored);
+
+/// <summary>An episode Sonarr doesn't look for, as an administrator is asked about it.</summary>
+/// <param name="Number">Its number in its season.</param>
+/// <param name="Title">Its title, if Sonarr has one.</param>
+/// <param name="AiredAt">When it aired, if Sonarr knows.</param>
+public sealed record UnmonitoredEpisode(int Number, string? Title, DateTime? AiredAt);
 
 /// <summary>An episode, as Sonarr has it, for a report about it.</summary>
 /// <param name="Number">Its number.</param>
@@ -434,7 +440,7 @@ public sealed class ReportDesk
                 list.Count(e => e.FileId is not null),
                 aired.Where(e => e.Monitored && e.FileId is null).Select(e => e.Number).Take(MaxSearch).ToArray(),
                 there.MoreToCome,
-                there.Monitored ? aired.Where(e => !e.Monitored && e.FileId is null).Select(e => e.Number).Take(MaxSearch).ToArray() : []));
+                there.Monitored ? aired.Where(e => !e.Monitored && e.FileId is null).Select(e => new UnmonitoredEpisode(e.Number, e.Title, e.AirsAt)).Take(MaxSearch).ToArray() : []));
             if (item.Scope == ReportScope.Episode && list.FirstOrDefault(e => e.Number == item.Episode) is { } episode)
             {
                 var file = episode.FileId is { } fileId ? await _target.FileAsync(config, fileId, cancellationToken).ConfigureAwait(false) : null;

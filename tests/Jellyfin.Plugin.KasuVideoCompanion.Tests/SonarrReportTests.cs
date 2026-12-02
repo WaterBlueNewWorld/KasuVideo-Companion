@@ -67,7 +67,7 @@ public sealed class SonarrReportTests : IDisposable
     public async Task ASeasonsEpisodesAreOnlyItsOwn()
     {
         const string body = "[" +
-            "{\"id\":12,\"seriesId\":3,\"seasonNumber\":1,\"episodeNumber\":2,\"monitored\":true,\"hasFile\":true,\"episodeFileId\":102,\"airDateUtc\":\"2026-01-02T00:00:00Z\"}," +
+            "{\"id\":12,\"seriesId\":3,\"seasonNumber\":1,\"episodeNumber\":2,\"monitored\":true,\"hasFile\":true,\"episodeFileId\":102,\"airDateUtc\":\"2026-01-02T00:00:00Z\",\"title\":\"  The\\nSecond \"}," +
             "{\"id\":11,\"seriesId\":3,\"seasonNumber\":1,\"episodeNumber\":1,\"monitored\":false,\"hasFile\":false,\"episodeFileId\":0}," +
             "{\"id\":13,\"seriesId\":3,\"seasonNumber\":2,\"episodeNumber\":1,\"monitored\":true,\"hasFile\":false}," +
             "{\"id\":14,\"seriesId\":4,\"seasonNumber\":1,\"episodeNumber\":3,\"monitored\":true,\"hasFile\":false}," +
@@ -76,7 +76,7 @@ public sealed class SonarrReportTests : IDisposable
             "{\"id\":16,\"seriesId\":3,\"seasonNumber\":1,\"episodeNumber\":6,\"monitored\":true,\"hasFile\":false,\"episodeFileId\":106}]";
         var episodes = (await Client(_ => FakeServer.Json(body)).EpisodesAsync(_config, 3, 1, CancellationToken.None)).Value!;
         Assert.Equal(
-            [new TargetEpisode(11, 1, false, null, null), new TargetEpisode(12, 2, true, 102, new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc)), new TargetEpisode(16, 6, true, null, null)],
+            [new TargetEpisode(11, 1, false, null, null), new TargetEpisode(12, 2, true, 102, new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc), "The Second"), new TargetEpisode(16, 6, true, null, null)],
             episodes);
         Assert.StartsWith("GET /base/api/v3/episode?seriesId=3&seasonNumber=1 ", Sent, StringComparison.Ordinal);
         Assert.Equal(DateTimeKind.Utc, episodes[1].AirsAt!.Value.Kind);

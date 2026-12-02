@@ -214,7 +214,7 @@ public sealed class SonarrClient : ISeriesTarget, IReportTarget, IDisposable
         var episodes = list.EnumerateArray()
             .Where(j => Number(j, "seriesId") == seriesId && Number(j, "seasonNumber") == season)
             .Select(j => Number(j, "id") is > 0 and var id && Number(j, "episodeNumber") is >= 0 and var number && Flag(j, "monitored") is { } monitored
-                ? new TargetEpisode(id, number, monitored, Flag(j, "hasFile") == true && Number(j, "episodeFileId") is > 0 and var file ? file : null, Time(j, "airDateUtc"))
+                ? new TargetEpisode(id, number, monitored, Flag(j, "hasFile") == true && Number(j, "episodeFileId") is > 0 and var file ? file : null, Time(j, "airDateUtc"), PlainText.Line(Text(j, "title"), MaxTitle))
                 : null)
             .OfType<TargetEpisode>()
             .DistinctBy(e => e.Id)

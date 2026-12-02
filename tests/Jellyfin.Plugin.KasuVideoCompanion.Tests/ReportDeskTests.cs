@@ -366,7 +366,7 @@ public sealed class ReportDeskTests
     }
 
     // Season 1 is looked for; its third episode aired without a file, and Sonarr doesn't look for it.
-    private void ThirdUnmonitored() => _target.Episodes[1][2] = _target.Episodes[1][2] with { Monitored = false };
+    private void ThirdUnmonitored() => _target.Episodes[1][2] = _target.Episodes[1][2] with { Monitored = false, Title = "The Third" };
 
     [Fact]
     public async Task EpisodesSonarrDoesntLookForAreSaidApartFromTheMissing()
@@ -376,7 +376,7 @@ public sealed class ReportDeskTests
         var facts = (await _desk.FactsAsync(Admin, report.Id, CancellationToken.None)).Value!;
         var one = facts.Seasons.Single(x => x.Number == 1);
         Assert.Equal((0, 1), (one.Missing.Count, one.Unmonitored.Count));
-        Assert.Equal(3, one.Unmonitored[0]);
+        Assert.Equal(new UnmonitoredEpisode(3, "The Third", Past), one.Unmonitored[0]);
         // A season Sonarr doesn't look for at all is the added season's, not this.
         Assert.Empty(facts.Seasons.Single(x => x.Number == 2).Unmonitored);
         Assert.Contains("search", facts.Can);
