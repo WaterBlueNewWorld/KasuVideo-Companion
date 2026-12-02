@@ -246,6 +246,10 @@ public sealed class SonarrClient : ISeriesTarget, IReportTarget, IDisposable
         SendAsync(to, HttpMethod.Post, "command", new { name = "EpisodeSearch", episodeIds }, cancellationToken);
 
     /// <inheritdoc/>
+    public Task<TargetReply> MonitorEpisodesAsync(RequestConfig to, IReadOnlyList<int> episodeIds, CancellationToken cancellationToken) =>
+        SendAsync(to, HttpMethod.Put, "episode/monitor", new { episodeIds, monitored = true }, cancellationToken);
+
+    /// <inheritdoc/>
     public async Task<TargetReply> MonitorAsync(RequestConfig to, int seriesId, int season, IReadOnlyList<int> episodeIds, CancellationToken cancellationToken)
     {
         // Only that season is named: the rest are left as they are.

@@ -140,7 +140,7 @@ public class ReportsController : RequestControllerBase
         var caller = await CallerAsync().ConfigureAwait(false);
         return AdminWait(caller, "report-fix", 10) is { } refusal
             ? refusal
-            : Answer(await _desk.SearchAsync(caller, id, input.Revision, input.Season, HttpContext.RequestAborted).ConfigureAwait(false));
+            : Answer(await _desk.SearchAsync(caller, id, input.Revision, input.Season, input.AlsoUnmonitored, HttpContext.RequestAborted).ConfigureAwait(false));
     }
 
     /// <summary>Has Sonarr look for a season from now on, and for its episodes that aired.</summary>
@@ -236,6 +236,9 @@ public sealed class ReportFixInput
 
     /// <summary>Gets or sets the season, where one is named.</summary>
     public int? Season { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether a search looks for episodes Sonarr doesn't look for too (from now on).</summary>
+    public bool AlsoUnmonitored { get; set; }
 }
 
 /// <summary>What resolving or dismissing takes.</summary>

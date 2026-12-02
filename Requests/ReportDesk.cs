@@ -58,7 +58,11 @@ public sealed record ReportPage(int Total, IReadOnlyList<QueuedReport> Reports);
 /// <param name="Files">How many have a file.</param>
 /// <param name="Missing">The numbers of those aired, monitored and without a file.</param>
 /// <param name="MoreToCome">Whether an episode of it is still to air.</param>
-public sealed record SeasonFacts(int Number, bool Monitored, int Episodes, int Aired, int Files, IReadOnlyList<int> Missing, bool MoreToCome);
+/// <param name="Unmonitored">
+/// In a season Sonarr looks for, the numbers of those aired and without a file that it doesn't look for:
+/// maybe on purpose, so they are looked for only when an administrator says so.
+/// </param>
+public sealed record SeasonFacts(int Number, bool Monitored, int Episodes, int Aired, int Files, IReadOnlyList<int> Missing, bool MoreToCome, IReadOnlyList<int> Unmonitored);
 
 /// <summary>An episode, as Sonarr has it, for a report about it.</summary>
 /// <param name="Number">Its number.</param>
@@ -194,16 +198,19 @@ public sealed class ReportDesk
 
     /// <summary>
     /// Has Sonarr look for the report's episode, or for the episodes of its season (or of
-    /// <paramref name="season"/>, for a series) that aired and have no file.
+    /// <paramref name="season"/>, for a series) that aired and have no file, of the seasons it looks
+    /// for. Episodes of those it doesn't look for are left alone (that may be on purpose), unless
+    /// <paramref name="alsoUnmonitored"/>: then it looks for them from now on too, and that is noted.
     /// </summary>
     /// <param name="adminId">Who.</param>
     /// <param name="id">The report.</param>
     /// <param name="revision">The revision they saw.</param>
     /// <param name="season">For a series report, one season only.</param>
+    /// <param name="alsoUnmonitored">Whether the administrator said to look for those it doesn't look for too.</param>
     /// <param name="cancellationToken">Stops it.</param>
     /// <returns>The report, or why not.</returns>
-    public Task<RequestResult<QueuedReport>> SearchAsync(Guid adminId, Guid id, int revision, int? season, CancellationToken cancellationToken) =>
-        ActAsync(adminId, id, revision, "search", season, async (report, show, config) =>
+    public Task<RequestResult<QueuedReport>> SearchAsync(Guid adminId, Guid id, int revision, int? season, bool alsoUnmonitored, CancellationToken cancellationToken) =>
+        ActAsync(adminId, id, revision, alsoUnmonitored ? "search-unmonitored" : "search", season, async (report, show, config) =>
         {
             var item = report.Item;
             if (item.Scope == ReportScope.Episode)
@@ -219,6 +226,7 @@ public sealed class ReportDesk
             }
 
             var missing = new List<int>();
+            var unmonitored = new List<int>();
             foreach (var number in seasons)
             {
                 var episodes = await _target.EpisodesAsync(config, show.Id, number, cancellationToken).ConfigureAwait(false);
@@ -228,9 +236,27 @@ public sealed class ReportDesk
                 }
 
                 missing.AddRange(list.Where(e => e.Monitored && e.FileId is null && Aired(e)).Select(e => e.Id));
+                if (alsoUnmonitored && show.Seasons.First(s => s.Number == number).Monitored)
+                {
+                    unmonitored.AddRange(list.Where(e => !e.Monitored && e.FileId is null && Aired(e)).Select(e => e.Id));
+                }
             }
 
-            return missing.Count == 0 ? RequestError.NothingToDo : await _target.SearchAsync(config, missing.Take(MaxSearch).ToArray(), cancellationToken).ConfigureAwait(false);
+            if (missing.Count + unmonitored.Count == 0)
+            {
+                return RequestError.NothingToDo;
+            }
+
+            if (unmonitored.Count > 0)
+            {
+                var monitored = await _target.MonitorEpisodesAsync(config, unmonitored.Take(MaxSearch).ToArray(), cancellationToken).ConfigureAwait(false);
+                if (monitored != TargetReply.Ok)
+                {
+                    return monitored;
+                }
+            }
+
+            return await _target.SearchAsync(config, missing.Concat(unmonitored).Take(MaxSearch).ToArray(), cancellationToken).ConfigureAwait(false);
         }, cancellationToken);
 
     /// <summary>
@@ -407,7 +433,8 @@ public sealed class ReportDesk
                 aired.Length,
                 list.Count(e => e.FileId is not null),
                 aired.Where(e => e.Monitored && e.FileId is null).Select(e => e.Number).Take(MaxSearch).ToArray(),
-                there.MoreToCome));
+                there.MoreToCome,
+                there.Monitored ? aired.Where(e => !e.Monitored && e.FileId is null).Select(e => e.Number).Take(MaxSearch).ToArray() : []));
             if (item.Scope == ReportScope.Episode && list.FirstOrDefault(e => e.Number == item.Episode) is { } episode)
             {
                 var file = episode.FileId is { } fileId ? await _target.FileAsync(config, fileId, cancellationToken).ConfigureAwait(false) : null;
@@ -423,7 +450,7 @@ public sealed class ReportDesk
         var can = new List<string>();
         if (report.IsOpen())
         {
-            if (item.Scope == ReportScope.Episode ? episodeFacts is not null : seasons.Any(s => s.Missing.Count > 0))
+            if (item.Scope == ReportScope.Episode ? episodeFacts is not null : seasons.Any(s => s.Missing.Count > 0 || s.Unmonitored.Count > 0))
             {
                 can.Add("search");
             }

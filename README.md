@@ -124,9 +124,9 @@ on and off with series requests:
 | `GET Mine` | Members, 60 a minute | `{ "Reports": [{ "Id", "Kind", "Item", "Note", "Others", "State", "Answer", "WorkedOn", "CreatedAt", "ChangedAt" }] }`, newest first. `Item` is what it is about (`Scope`: `Series`, `Season` or `Episode`, the series' name and ids, the numbers); `Others` how many others reported it; `State` `open`, `resolved`, `dismissed` or `withdrawn`; never who else, nor who decided. |
 | `PUT Mine/{id:guid}` | Members, 10 a minute | `{ "Note" }`: changes what they said in an open report of theirs (500 characters; nothing clears it). Answers it as in `Mine`. |
 | `DELETE Mine/{id:guid}` | Members, 10 a minute | Takes them out of an open report; one nobody is in any more is withdrawn. |
-| `GET Queue` | Administrators | `?closed=&start=&limit=` (1–100): `{ "Total", "Reports" }`, the open ones oldest first or the closed ones newest first, each with its `Revision`, `Kind`, `Item`, `Reporters` (`Name`, `At`, `Note`, `EditedAt`: when they last changed it, or null), `State`, `DecidedByName`, `Answer` and `Actions` (`At`, `ByName`, `What`, `Season`, `Outcome`). |
-| `GET Queue/{id:guid}/Facts` | Administrators, 30 a minute | What Sonarr has of it: `{ "InTarget", "Title", "TvdbId", "Seasons", "Episode", "Can" }`. `Seasons` (all of a series, the one of a season or an episode): `Number`, `Monitored`, `Episodes`, `Aired`, `Files`, `Missing` (aired, monitored, without a file), `MoreToCome`. `Episode`: its `File` (`Quality`, `Languages`, `Audio`, `Subtitles`, `Size`). `Can`: `search`, `add-season`, `replace`. |
-| `POST Queue/{id:guid}/Search` | Administrators, 10 a minute with the next two | `{ "Revision", "Season" }`: Sonarr looks for the episode, or for what is missing of the season, or of the series (of `Season` only, if given). |
+| `GET Queue` | Administrators | `?closed=&start=&limit=` (1–100): `{ "Total", "Reports" }`, the open ones oldest first or the closed ones newest first, each with its `Revision`, `Kind`, `Item`, `Reporters` (`Name`, `At`, `Note`, `EditedAt`: when they last changed it, or null), `State`, `DecidedByName`, `Answer` and `Actions` (`At`, `ByName`, `What`: `search`, `search-unmonitored`, `add-season` or `replace`; `Season`, `Outcome`). |
+| `GET Queue/{id:guid}/Facts` | Administrators, 30 a minute | What Sonarr has of it: `{ "InTarget", "Title", "TvdbId", "Seasons", "Episode", "Can" }`. `Seasons` (all of a series, the one of a season or an episode): `Number`, `Monitored`, `Episodes`, `Aired`, `Files`, `Missing` (aired, monitored, without a file), `MoreToCome`, `Unmonitored` (in a season it looks for, aired and without a file, that Sonarr doesn't look for). `Episode`: its `File` (`Quality`, `Languages`, `Audio`, `Subtitles`, `Size`). `Can`: `search`, `add-season`, `replace`. |
+| `POST Queue/{id:guid}/Search` | Administrators, 10 a minute with the next two | `{ "Revision", "Season", "AlsoUnmonitored" }`: Sonarr looks for the episode, or for what is missing of the season, or of the series (of `Season` only, if given). With `AlsoUnmonitored`, also for those it doesn't look for in the seasons it does, which it monitors from now on (noted as `search-unmonitored`). |
 | `POST Queue/{id:guid}/AddSeason` | Administrators | `{ "Revision", "Season" }`, for missing episodes: Sonarr looks for a season it didn't (and each of its episodes) from now on, and now for those that aired. |
 | `POST Queue/{id:guid}/Replace` | Administrators | `{ "Revision" }`, for an episode's quality, language or something else: Sonarr deletes its file, from the disk too, and looks for another. KasuVideo asks first. |
 | `POST Queue/{id:guid}/Resolve` | Administrators | `{ "Revision", "Answer" }`: it is fixed; its reporters read the answer (200 characters). |
@@ -356,7 +356,9 @@ for a season or an episode that one, with what is missing and, for an episode, i
 from KasuVideo, each on the revision they saw, with the ids read from Sonarr there and then:
 
 - **Search:** the episode, or the episodes of the season (or series) that aired, are monitored and
-  have no file.
+  have no file. Episodes Sonarr doesn't look for, in a season it does, may be so on purpose: they are
+  left alone unless the administrator says to look for them too (KasuVideo asks), and then they are
+  monitored from now on.
 - **Add the season:** for missing episodes, a season Sonarr doesn't look for (a future one too) is
   monitored from now on, each of its episodes too, and those that aired are looked for.
 - **Replace:** for an episode, Sonarr deletes its file, from the disk too, and looks for another.

@@ -25,7 +25,8 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
   or an episode they can see; the same problem is one report with everyone in it; one open report each per item, whose note they can
   change; no limit on how many are open.
   Administrators read what Sonarr has of it and fix with one press: search, add a season Sonarr
-  doesn't look for, or replace an episode's file; then resolve or dismiss, with an answer. Routes
+  doesn't look for, or replace an episode's file; then resolve or dismiss, with an answer. Episodes
+  Sonarr doesn't look for are left alone unless the administrator says to look for them too. Routes
   under `/KasuVideo/Requests/Reports`; kept in `series-reports.json`.
 - **What becomes of a send is found out, never guessed:** an add that a crash, a full disk or a
   lost answer cut off is asked about, and no series is added twice. A series that was in Sonarr

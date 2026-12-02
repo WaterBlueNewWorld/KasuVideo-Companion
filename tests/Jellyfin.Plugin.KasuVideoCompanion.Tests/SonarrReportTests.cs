@@ -132,6 +132,16 @@ public sealed class SonarrReportTests : IDisposable
     }
 
     [Fact]
+    public async Task MonitoringEpisodesNamesThemAndNothingElse()
+    {
+        var client = Client(_ => FakeServer.Json("{}", 202));
+        Assert.Equal(TargetReply.Ok, await client.MonitorEpisodesAsync(_config, [13, 15], CancellationToken.None));
+        var head = Assert.Single(_server!.Heads);
+        Assert.StartsWith("PUT /base/api/v3/episode/monitor ", head, StringComparison.Ordinal);
+        Assert.EndsWith("{\"episodeIds\":[13,15],\"monitored\":true}", head, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ASeasonPassThatFailsGoesNoFurther()
     {
         var client = Client(_ => FakeServer.Json("{}", 500));

@@ -56,6 +56,12 @@ public sealed class FakeReportTarget : IReportTarget
         return Task.FromResult(Writes);
     }
 
+    public Task<TargetReply> MonitorEpisodesAsync(RequestConfig to, IReadOnlyList<int> episodeIds, CancellationToken cancellationToken)
+    {
+        Calls.Add("monitor-episodes " + string.Join(',', episodeIds));
+        return Task.FromResult(Writes);
+    }
+
     public Task<TargetReply> DeleteFileAsync(RequestConfig to, int fileId, CancellationToken cancellationToken)
     {
         Calls.Add($"delete {fileId}");
@@ -269,7 +275,7 @@ public sealed class ReportDeskTests
         var report = Made(Mika, item, ReportKind.Other);
         Assert.False((await _desk.FactsAsync(Admin, report.Id, CancellationToken.None)).Value!.InTarget);
         Assert.Empty(_target.Calls);
-        Assert.Equal(RequestError.NotInTarget, (await _desk.SearchAsync(Admin, report.Id, report.Revision, null, CancellationToken.None)).Error);
+        Assert.Equal(RequestError.NotInTarget, (await _desk.SearchAsync(Admin, report.Id, report.Revision, null, false, CancellationToken.None)).Error);
     }
 
     [Theory]
@@ -316,7 +322,7 @@ public sealed class ReportDeskTests
     public async Task ASeasonReportSearchesItsOwnSeasonWhateverIsSent()
     {
         var report = Made(Mika, SeasonId, ReportKind.Missing);
-        Assert.Null((await _desk.SearchAsync(Admin, report.Id, report.Revision, 2, CancellationToken.None)).Error);
+        Assert.Null((await _desk.SearchAsync(Admin, report.Id, report.Revision, 2, false, CancellationToken.None)).Error);
         Assert.Contains("search 13", _target.Calls);
         Assert.DoesNotContain(_target.Calls, c => c.StartsWith("episodes 7 2", StringComparison.Ordinal));
     }
@@ -326,7 +332,7 @@ public sealed class ReportDeskTests
     {
         _target.Episodes[2] = [new(21, 1, true, null, Past)];
         var report = Made(Mika, SeriesId, ReportKind.Missing);
-        Assert.Null((await _desk.SearchAsync(Admin, report.Id, report.Revision, null, CancellationToken.None)).Error);
+        Assert.Null((await _desk.SearchAsync(Admin, report.Id, report.Revision, null, false, CancellationToken.None)).Error);
         Assert.DoesNotContain(_target.Calls, c => c.StartsWith("episodes 7 2", StringComparison.Ordinal));
         Assert.Contains("search 13", _target.Calls);
     }
@@ -336,7 +342,7 @@ public sealed class ReportDeskTests
     {
         _target.Episodes[1] = Enumerable.Range(1, 150).Select(n => new TargetEpisode(1000 + n, n, true, null, Past)).ToList();
         var report = Made(Mika, SeasonId, ReportKind.Missing);
-        Assert.Null((await _desk.SearchAsync(Admin, report.Id, report.Revision, null, CancellationToken.None)).Error);
+        Assert.Null((await _desk.SearchAsync(Admin, report.Id, report.Revision, null, false, CancellationToken.None)).Error);
         Assert.Equal(ReportDesk.MaxSearch, _target.Calls.Single(c => c.StartsWith("search", StringComparison.Ordinal))["search ".Length..].Split(',').Length);
     }
 
@@ -359,11 +365,76 @@ public sealed class ReportDeskTests
         Assert.DoesNotContain(_target.Calls, c => c.StartsWith("search", StringComparison.Ordinal));
     }
 
+    // Season 1 is looked for; its third episode aired without a file, and Sonarr doesn't look for it.
+    private void ThirdUnmonitored() => _target.Episodes[1][2] = _target.Episodes[1][2] with { Monitored = false };
+
+    [Fact]
+    public async Task EpisodesSonarrDoesntLookForAreSaidApartFromTheMissing()
+    {
+        ThirdUnmonitored();
+        var report = Made(Mika, SeriesId, ReportKind.Missing);
+        var facts = (await _desk.FactsAsync(Admin, report.Id, CancellationToken.None)).Value!;
+        var one = facts.Seasons.Single(x => x.Number == 1);
+        Assert.Equal((0, 1), (one.Missing.Count, one.Unmonitored.Count));
+        Assert.Equal(3, one.Unmonitored[0]);
+        // A season Sonarr doesn't look for at all is the added season's, not this.
+        Assert.Empty(facts.Seasons.Single(x => x.Number == 2).Unmonitored);
+        Assert.Contains("search", facts.Can);
+    }
+
+    [Fact]
+    public async Task EpisodesSonarrDoesntLookForAreLeftAloneUnlessSaid()
+    {
+        ThirdUnmonitored();
+        var report = Made(Mika, SeasonId, ReportKind.Missing);
+        Assert.Equal(RequestError.NothingToDo, (await _desk.SearchAsync(Admin, report.Id, report.Revision, null, false, CancellationToken.None)).Error);
+        Assert.DoesNotContain(_target.Calls, c => c.StartsWith("monitor", StringComparison.Ordinal) || c.StartsWith("search", StringComparison.Ordinal));
+        var done = (await _desk.SearchAsync(Admin, report.Id, report.Revision, null, true, CancellationToken.None)).Value!;
+        Assert.Equal(["monitor-episodes 13", "search 13"], _target.Calls.Where(c => c.StartsWith("monitor", StringComparison.Ordinal) || c.StartsWith("search", StringComparison.Ordinal)));
+        Assert.Equal(("search-unmonitored", "ok"), (done.Actions[0].What, done.Actions[0].Outcome));
+    }
+
+    [Fact]
+    public async Task SaidToLookForAllOfASeriesItLeavesSeasonsItDoesntLookForAlone()
+    {
+        ThirdUnmonitored();
+        var report = Made(Mika, SeriesId, ReportKind.Missing);
+        Assert.Null((await _desk.SearchAsync(Admin, report.Id, report.Revision, null, true, CancellationToken.None)).Error);
+        Assert.Equal(["monitor-episodes 13", "search 13"], _target.Calls.Where(c => c.StartsWith("monitor", StringComparison.Ordinal) || c.StartsWith("search", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task ASeasonSonarrDoesntLookForAtAllIsTheAddedSeasonsEvenWhenSaid()
+    {
+        var report = Made(Mika, SeriesId, ReportKind.Missing);
+        Assert.Equal(RequestError.NothingToDo, (await _desk.SearchAsync(Admin, report.Id, report.Revision, 2, true, CancellationToken.None)).Error);
+        Assert.DoesNotContain(_target.Calls, c => c.StartsWith("monitor", StringComparison.Ordinal) || c.StartsWith("search", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task WhatSonarrWouldntMonitorIsntSearched()
+    {
+        ThirdUnmonitored();
+        _target.Writes = TargetReply.Refused;
+        var report = Made(Mika, SeasonId, ReportKind.Missing);
+        var done = (await _desk.SearchAsync(Admin, report.Id, report.Revision, null, true, CancellationToken.None)).Value!;
+        Assert.Equal("refused", done.Actions[0].Outcome);
+        Assert.DoesNotContain(_target.Calls, c => c.StartsWith("search", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SaidToLookForThemTooWithNoneTheMissingAreLookedFor()
+    {
+        var report = Made(Mika, SeasonId, ReportKind.Missing);
+        Assert.Null((await _desk.SearchAsync(Admin, report.Id, report.Revision, null, true, CancellationToken.None)).Error);
+        Assert.Equal(["search 13"], _target.Calls.Where(c => c.StartsWith("monitor", StringComparison.Ordinal) || c.StartsWith("search", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task SearchingASeriesLooksForWhatIsMissingWhereSonarrLooks()
     {
         var report = Made(Mika, SeriesId, ReportKind.Missing);
-        var done = (await _desk.SearchAsync(Admin, report.Id, report.Revision, null, CancellationToken.None)).Value!;
+        var done = (await _desk.SearchAsync(Admin, report.Id, report.Revision, null, false, CancellationToken.None)).Value!;
         Assert.Contains("search 13", _target.Calls);
         Assert.Equal(("search", "ok", "Boss", null), (done.Actions[0].What, done.Actions[0].Outcome, done.Actions[0].ByName, done.Actions[0].Season));
         Assert.DoesNotContain(_target.Calls, c => c.StartsWith("search 2", StringComparison.Ordinal));
@@ -373,8 +444,8 @@ public sealed class ReportDeskTests
     public async Task SearchingOneSeasonOfASeries()
     {
         var report = Made(Mika, SeriesId, ReportKind.Missing);
-        Assert.Equal(RequestError.NothingToDo, (await _desk.SearchAsync(Admin, report.Id, report.Revision, 2, CancellationToken.None)).Error);
-        Assert.Equal(RequestError.NotInTarget, (await _desk.SearchAsync(Admin, report.Id, report.Revision, 9, CancellationToken.None)).Error);
+        Assert.Equal(RequestError.NothingToDo, (await _desk.SearchAsync(Admin, report.Id, report.Revision, 2, false, CancellationToken.None)).Error);
+        Assert.Equal(RequestError.NotInTarget, (await _desk.SearchAsync(Admin, report.Id, report.Revision, 9, false, CancellationToken.None)).Error);
         Assert.DoesNotContain(_target.Calls, c => c.StartsWith("search", StringComparison.Ordinal));
         Assert.Equal(report.Revision, Now(report.Id).Revision);
     }
@@ -383,7 +454,7 @@ public sealed class ReportDeskTests
     public async Task SearchingAnEpisodeLooksForItEvenWithAFile()
     {
         var report = Made(Mika, EpisodeId, ReportKind.Quality);
-        Assert.Null((await _desk.SearchAsync(Admin, report.Id, report.Revision, 5, CancellationToken.None)).Error);
+        Assert.Null((await _desk.SearchAsync(Admin, report.Id, report.Revision, 5, false, CancellationToken.None)).Error);
         Assert.Contains("search 12", _target.Calls);
     }
 
@@ -393,7 +464,7 @@ public sealed class ReportDeskTests
         var item = Guid.NewGuid();
         _library.Items[item] = _library.Items[EpisodeId] with { ItemId = item, Episode = 40 };
         var report = Made(Mika, item, ReportKind.Quality);
-        Assert.Equal(RequestError.NotInTarget, (await _desk.SearchAsync(Admin, report.Id, report.Revision, null, CancellationToken.None)).Error);
+        Assert.Equal(RequestError.NotInTarget, (await _desk.SearchAsync(Admin, report.Id, report.Revision, null, false, CancellationToken.None)).Error);
         Assert.Equal(RequestError.NotInTarget, (await _desk.ReplaceAsync(Admin, report.Id, report.Revision, CancellationToken.None)).Error);
     }
 
@@ -486,9 +557,9 @@ public sealed class ReportDeskTests
     public async Task AFixNamesTheRevisionItWasMadeOnAndAnOpenReport()
     {
         var report = Made(Mika, EpisodeId, ReportKind.Quality);
-        Assert.Equal(RequestError.Changed, (await _desk.SearchAsync(Admin, report.Id, report.Revision - 1, null, CancellationToken.None)).Error);
-        Assert.Equal(RequestError.NotAdmin, (await _desk.SearchAsync(Mika, report.Id, report.Revision, null, CancellationToken.None)).Error);
-        Assert.Equal(RequestError.NotFound, (await _desk.SearchAsync(Admin, Guid.NewGuid(), 1, null, CancellationToken.None)).Error);
+        Assert.Equal(RequestError.Changed, (await _desk.SearchAsync(Admin, report.Id, report.Revision - 1, null, false, CancellationToken.None)).Error);
+        Assert.Equal(RequestError.NotAdmin, (await _desk.SearchAsync(Mika, report.Id, report.Revision, null, false, CancellationToken.None)).Error);
+        Assert.Equal(RequestError.NotFound, (await _desk.SearchAsync(Admin, Guid.NewGuid(), 1, null, false, CancellationToken.None)).Error);
         _reports.Dismiss(Admin, report.Id, report.Revision, null);
         Assert.Equal(RequestError.State, (await _desk.ReplaceAsync(Admin, report.Id, Now(report.Id).Revision, CancellationToken.None)).Error);
         Assert.Empty(_target.Calls);
@@ -499,7 +570,7 @@ public sealed class ReportDeskTests
     {
         var report = Made(Mika, SeriesId, ReportKind.Missing);
         _target.Fails = TargetReply.Unavailable;
-        Assert.Equal(RequestError.SonarrUnavailable, (await _desk.SearchAsync(Admin, report.Id, report.Revision, null, CancellationToken.None)).Error);
+        Assert.Equal(RequestError.SonarrUnavailable, (await _desk.SearchAsync(Admin, report.Id, report.Revision, null, false, CancellationToken.None)).Error);
         Assert.Equal(report.Revision, Now(report.Id).Revision);
     }
 
@@ -515,6 +586,8 @@ public sealed class ReportDeskTests
         public Task<TargetReply> SearchAsync(RequestConfig to, IReadOnlyList<int> episodeIds, CancellationToken cancellationToken) => inner.SearchAsync(to, episodeIds, cancellationToken);
 
         public Task<TargetReply> MonitorAsync(RequestConfig to, int seriesId, int season, IReadOnlyList<int> episodeIds, CancellationToken cancellationToken) => inner.MonitorAsync(to, seriesId, season, episodeIds, cancellationToken);
+
+        public Task<TargetReply> MonitorEpisodesAsync(RequestConfig to, IReadOnlyList<int> episodeIds, CancellationToken cancellationToken) => inner.MonitorEpisodesAsync(to, episodeIds, cancellationToken);
 
         public Task<TargetReply> DeleteFileAsync(RequestConfig to, int fileId, CancellationToken cancellationToken) => Task.FromResult(TargetReply.None);
     }

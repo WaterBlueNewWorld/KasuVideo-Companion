@@ -76,6 +76,13 @@ public interface IReportTarget
     /// <returns>Whether it took it.</returns>
     Task<TargetReply> MonitorAsync(RequestConfig to, int seriesId, int season, IReadOnlyList<int> episodeIds, CancellationToken cancellationToken);
 
+    /// <summary>Has the target look for these episodes from now on, and nothing else of their series.</summary>
+    /// <param name="to">The target's settings.</param>
+    /// <param name="episodeIds">The episodes.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns>Whether it took it.</returns>
+    Task<TargetReply> MonitorEpisodesAsync(RequestConfig to, IReadOnlyList<int> episodeIds, CancellationToken cancellationToken);
+
     /// <summary>Deletes an episode's file, from the disk too.</summary>
     /// <param name="to">The target's settings.</param>
     /// <param name="fileId">The file's id there.</param>
