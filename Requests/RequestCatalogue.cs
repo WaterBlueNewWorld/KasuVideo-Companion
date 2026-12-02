@@ -97,6 +97,37 @@ public sealed class RequestCatalogue
             cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>How long the titles of a list may take in another language, in all.</summary>
+    public static readonly TimeSpan NamesWithin = TimeSpan.FromSeconds(4);
+
+    /// <summary>
+    /// The names of series already asked for, in the reader's language, for the lists of requests.
+    /// No limit is asked about: these are requests that were allowed when they were made, and their
+    /// names are shown anyway. Those TMDB doesn't give in time are left out, for the list to keep the
+    /// name a request was made with; a list never waits more than <see cref="NamesWithin"/>.
+    /// </summary>
+    /// <param name="tmdbIds">The series.</param>
+    /// <param name="language">The app's language.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns>The names found, by TMDB id.</returns>
+    public async Task<IReadOnlyDictionary<int, string>> NamesAsync(IEnumerable<int> tmdbIds, string language, CancellationToken cancellationToken)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(NamesWithin);
+        var found = await Task.WhenAll(tmdbIds.Where(id => id > 0).Distinct().Select(async id =>
+        {
+            try
+            {
+                return (Id: id, Name: (await _tmdb.TitleAsync(id, language, limit.Token).ConfigureAwait(false)).Value?.Series.Name);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return (Id: id, Name: null);
+            }
+        })).ConfigureAwait(false);
+        return found.Where(f => !string.IsNullOrWhiteSpace(f.Name)).ToDictionary(f => f.Id, f => f.Name!);
+    }
+
     private static RequestError Error(TmdbFailure failure) => failure == TmdbFailure.NotFound ? RequestError.NotFound : RequestError.TmdbUnavailable;
 
     private static async Task<RequestResult<T>> InTimeAsync<T>(Func<CancellationToken, Task<RequestResult<T>>> act, CancellationToken cancellationToken)

@@ -268,6 +268,26 @@ public sealed class RequestDesk
         return new RequestResult<IReadOnlyList<MyRequest>>(requests.Select(Told).ToArray(), null);
     }
 
+    /// <summary>
+    /// The caller's own requests, newest first, with their series' names in <paramref name="language"/>
+    /// where TMDB gives them in time (<see cref="RequestCatalogue.NamesAsync"/>); else as asked for.
+    /// </summary>
+    /// <param name="callerId">Who asks.</param>
+    /// <param name="language">The app's language; null keeps the names as asked for.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns>Their requests, or why not.</returns>
+    public async Task<RequestResult<IReadOnlyList<MyRequest>>> MineAsync(Guid callerId, string? language, CancellationToken cancellationToken)
+    {
+        var mine = Mine(callerId);
+        if (mine.Value is not { Count: > 0 } requests || language is null)
+        {
+            return mine;
+        }
+
+        var names = await _catalogue.NamesAsync(requests.Select(r => r.TmdbId), language, cancellationToken).ConfigureAwait(false);
+        return new RequestResult<IReadOnlyList<MyRequest>>(requests.Select(r => names.TryGetValue(r.TmdbId, out var name) ? r with { Title = name } : r).ToArray(), null);
+    }
+
     /// <summary>Takes back a request of one's own.</summary>
     /// <param name="callerId">Who takes it back.</param>
     /// <param name="id">The request.</param>
@@ -300,6 +320,29 @@ public sealed class RequestDesk
         _looked();
         var wanted = closed ? all.Where(r => !r.IsOpen()).OrderByDescending(r => r.ChangedAt).ToArray() : all.Where(r => r.IsOpen()).ToArray();
         return new QueuePage(wanted.Length, wanted.Skip(start).Take(limit).Select(Seen).ToArray());
+    }
+
+    /// <summary>
+    /// A page of the requests, for administrators, with their series' names in
+    /// <paramref name="language"/> where TMDB gives them in time; else as asked for.
+    /// </summary>
+    /// <param name="adminId">Who asks.</param>
+    /// <param name="closed">Whether the closed ones are wanted.</param>
+    /// <param name="start">How many to pass over.</param>
+    /// <param name="limit">How many at most.</param>
+    /// <param name="language">The app's language; null keeps the names as asked for.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns>The page, or why not.</returns>
+    public async Task<RequestResult<QueuePage>> QueueAsync(Guid adminId, bool closed, int start, int limit, string? language, CancellationToken cancellationToken)
+    {
+        var queue = Queue(adminId, closed, start, limit);
+        if (queue.Value is not { Requests.Count: > 0 } page || language is null)
+        {
+            return queue;
+        }
+
+        var names = await _catalogue.NamesAsync(page.Requests.Select(r => r.TmdbId), language, cancellationToken).ConfigureAwait(false);
+        return page with { Requests = page.Requests.Select(r => names.TryGetValue(r.TmdbId, out var name) ? r with { Title = name } : r).ToArray() };
     }
 
     /// <summary>A decision's request, as administrators see it.</summary>

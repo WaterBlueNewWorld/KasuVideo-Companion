@@ -51,11 +51,12 @@ public class RequestAdminController : RequestControllerBase
     /// <param name="closed">Whether the closed ones are wanted.</param>
     /// <param name="start">How many to pass over.</param>
     /// <param name="limit">How many at most, up to 100.</param>
+    /// <param name="language">The app's language, for the series' names.</param>
     /// <returns>The page, or why not.</returns>
     [HttpGet("Queue")]
     [Authorize(Policy = Policies.RequiresElevation)]
-    public async Task<ActionResult<QueuePage>> Queue([FromQuery] bool closed = false, [FromQuery] int start = 0, [FromQuery] int limit = 50) =>
-        Answer(_desk.Queue(await CallerAsync().ConfigureAwait(false), closed, start, limit));
+    public async Task<ActionResult<QueuePage>> Queue([FromQuery] bool closed = false, [FromQuery] int start = 0, [FromQuery] int limit = 50, [FromQuery] string? language = null) =>
+        Answer(await _desk.QueueAsync(await CallerAsync().ConfigureAwait(false), closed, start, limit, language, HttpContext.RequestAborted).ConfigureAwait(false));
 
     /// <summary>Approves a pending request. It is sent in the background; the queue says what becomes of it.</summary>
     /// <param name="id">The request.</param>

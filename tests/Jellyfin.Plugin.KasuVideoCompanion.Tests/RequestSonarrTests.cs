@@ -425,14 +425,27 @@ public sealed class RequestDeskTests : IDisposable
         _world.People.People[Child] = new RequestPerson(false, false, false) { Limits = new ParentalLimits(10, null, false, false) };
         _world.People.People[Mika] = new RequestPerson(false, false, false) { Name = "Mika" };
         _world.People.People[Admin] = new RequestPerson(true, false, false) { Name = "Boss" };
-        _server = new FakeServer(h => FakeServer.Json(
-            $"{{\"id\":5,\"name\":\"Elf on TMDB\",\"adult\":false,\"external_ids\":{_ids},\"content_ratings\":{{\"results\":[{{\"iso_3166_1\":\"US\",\"rating\":\"{_rating}\"}}]}}}}",
+        _server = new FakeServer(h => Slowly(h) ?? FakeServer.Json(
+            $"{{\"id\":5,\"name\":\"{(h.Contains("language=es-ES", StringComparison.Ordinal) ? "Elfo en TMDB" : "Elf on TMDB")}\",\"adult\":false,\"external_ids\":{_ids},\"content_ratings\":{{\"results\":[{{\"iso_3166_1\":\"US\",\"rating\":\"{_rating}\"}}]}}}}",
             _status));
         _tmdb = new TmdbClient(FakeServer.Outside(5), () => "a.b.c", _world.Clock, _server.Address);
         Desk = Open();
     }
 
     private RequestDesk Desk { get; }
+
+    /// <summary>Gets or sets how long TMDB takes to answer in Spanish.</summary>
+    private TimeSpan SpanishTakes { get; set; }
+
+    private string? Slowly(string head)
+    {
+        if (head.Contains("language=es-ES", StringComparison.Ordinal) && SpanishTakes > TimeSpan.Zero)
+        {
+            Thread.Sleep(SpanishTakes);
+        }
+
+        return null;
+    }
 
     public void Dispose()
     {
@@ -639,6 +652,50 @@ public sealed class RequestDeskTests : IDisposable
         var desk = new RequestDesk(new RequestCatalogue(_tmdb, new RequestGate(_world.People), new FakeScale(), () => _world.Settings), _world.Service, _target, () => throw new RequestStoreException("no"), _world.People, _library, _ => null, () => { }, _world.Clock);
         Assert.Equal(RequestError.StoreUnavailable, (await desk.TitleAsync(Mika, 5, "en", CancellationToken.None)).Error);
         Assert.Equal(RequestError.StoreUnavailable, (await desk.CreateAsync(Mika, 5, [1], CancellationToken.None)).Error);
+    }
+
+    // --- Names in the reader's language -----------------------------------------------
+    [Fact]
+    public async Task TheListsNameTheSeriesInTheReadersLanguage()
+    {
+        await Create(Mika, 1);
+        Assert.Equal("Series 100", Desk.Mine(Mika).Value!.Single().Title);
+        Assert.Equal("Elfo en TMDB", (await Desk.MineAsync(Mika, "es", CancellationToken.None)).Value!.Single().Title);
+        Assert.Equal("Elfo en TMDB", (await Desk.QueueAsync(Admin, false, 0, 10, "es", CancellationToken.None)).Value!.Requests.Single().Title);
+
+        // Without a language, TMDB isn't asked.
+        var asked = _server.Heads.Count;
+        Assert.Equal("Series 100", (await Desk.MineAsync(Mika, null, CancellationToken.None)).Value!.Single().Title);
+        Assert.Equal("Series 100", (await Desk.QueueAsync(Admin, false, 0, 10, null, CancellationToken.None)).Value!.Requests.Single().Title);
+        Assert.Equal(asked, _server.Heads.Count);
+    }
+
+    [Fact]
+    public async Task WhenTmdbCantSayTheNameAskedForStays()
+    {
+        await Create(Mika, 1);
+        _status = 404;
+        Assert.Equal("Series 100", (await Desk.MineAsync(Mika, "es", CancellationToken.None)).Value!.Single().Title);
+        Assert.Equal("Series 100", (await Desk.QueueAsync(Admin, false, 0, 10, "es", CancellationToken.None)).Value!.Requests.Single().Title);
+    }
+
+    [Fact]
+    public async Task ASlowTmdbDoesntHoldTheListLong()
+    {
+        await Create(Mika, 1);
+        SpanishTakes = TimeSpan.FromSeconds(7);
+        var took = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal("Series 100", (await Desk.MineAsync(Mika, "es", CancellationToken.None)).Value!.Single().Title);
+        Assert.InRange(took.Elapsed, RequestCatalogue.NamesWithin - TimeSpan.FromMilliseconds(200), RequestCatalogue.NamesWithin + TimeSpan.FromMilliseconds(800));
+    }
+
+    [Fact]
+    public async Task RefusalsStayRefusalsInAnyLanguage()
+    {
+        Assert.Equal(RequestError.Guest, (await Desk.MineAsync(Guest, "es", CancellationToken.None)).Error);
+        Assert.Equal(RequestError.NotAdmin, (await Desk.QueueAsync(Mika, false, 0, 10, "es", CancellationToken.None)).Error);
+        Assert.Equal(RequestError.BadPage, (await Desk.QueueAsync(Admin, false, -1, 10, "es", CancellationToken.None)).Error);
+        Assert.Empty((await Desk.MineAsync(Mika, "es", CancellationToken.None)).Value!);
     }
 
     // --- What each side sees ---------------------------------------------------------

@@ -95,10 +95,11 @@ public class RequestsController : RequestControllerBase
     }
 
     /// <summary>For members: their own requests, newest first.</summary>
+    /// <param name="language">The app's language, for the series' names.</param>
     /// <returns>Their requests.</returns>
     [HttpGet("Mine")]
     [Authorize]
-    public async Task<ActionResult<MyRequests>> Mine()
+    public async Task<ActionResult<MyRequests>> Mine([FromQuery] string? language = null)
     {
         var caller = await CallerAsync().ConfigureAwait(false);
         if (Wait(caller, "mine", 60) is { } refusal)
@@ -106,7 +107,7 @@ public class RequestsController : RequestControllerBase
             return refusal;
         }
 
-        var mine = _desk.Mine(caller);
+        var mine = await _desk.MineAsync(caller, language, HttpContext.RequestAborted).ConfigureAwait(false);
         return mine.Value is { } requests ? new MyRequests(requests) : Refuse(mine.Error!);
     }
 
