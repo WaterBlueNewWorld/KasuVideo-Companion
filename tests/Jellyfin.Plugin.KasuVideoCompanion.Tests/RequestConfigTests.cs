@@ -417,6 +417,10 @@ public class RequestConfigTests
         { "RequestAdmin", "POST Queue/{id:guid}/Retry" }, { "RequestAdmin", "POST Queue/{id:guid}/Link" }, { "RequestAdmin", "GET Settings" },
         { "RequestAdmin", "POST Settings" }, { "RequestAdmin", "DELETE Settings/Keys/Sonarr" }, { "RequestAdmin", "DELETE Settings/Keys/Tmdb" },
         { "RequestAdmin", "GET Settings/Choices" }, { "RequestAdmin", "POST Check/Tmdb" }, { "RequestAdmin", "POST Check/Sonarr" },
+        { "Reports", "GET Status" }, { "Reports", "POST " }, { "Reports", "GET Mine" }, { "Reports", "DELETE Mine/{id:guid}" },
+        { "Reports", "GET Queue" }, { "Reports", "GET Queue/{id:guid}/Facts" }, { "Reports", "POST Queue/{id:guid}/Search" },
+        { "Reports", "POST Queue/{id:guid}/AddSeason" }, { "Reports", "POST Queue/{id:guid}/Replace" },
+        { "Reports", "POST Queue/{id:guid}/Resolve" }, { "Reports", "POST Queue/{id:guid}/Dismiss" },
     };
 
     private static Type[] Controllers => typeof(RequestControllerBase).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(RequestControllerBase))).ToArray();
@@ -441,7 +445,8 @@ public class RequestConfigTests
     {
         var action = Assert.Single(Actions(Controllers.Single(c => c.Name == controller + "Controller")), a => Route(a) == route);
         var authorize = Assert.Single(action.GetCustomAttributes<AuthorizeAttribute>());
-        Assert.Equal(controller == "RequestAdmin" ? Policies.RequiresElevation : null, authorize.Policy);
+        var forAdministrators = controller == "RequestAdmin" || (controller == "Reports" && route.Contains(" Queue", StringComparison.Ordinal));
+        Assert.Equal(forAdministrators ? Policies.RequiresElevation : null, authorize.Policy);
         Assert.Empty(action.GetCustomAttributes<AllowAnonymousAttribute>());
     }
 

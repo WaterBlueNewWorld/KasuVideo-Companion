@@ -13,12 +13,13 @@ namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
 /// looked for by themselves), so an add says everything. An address that isn't Sonarr's may answer
 /// 200 with a web page: only JSON of the expected shape is an answer. Its messages are never passed on.
 /// </summary>
-public sealed class SonarrClient : ISeriesTarget, IDisposable
+public sealed class SonarrClient : ISeriesTarget, IReportTarget, IDisposable
 {
     private const int MaxTitle = 300;
     private const int MaxName = 100;
     private const int MaxPath = 400;
     private const int OldestVersion = 4;
+    private const int MaxLanguages = 20;
 
     private readonly OutsideJson _reads;
     private readonly OutsideJson _adds;
@@ -170,10 +171,129 @@ public sealed class SonarrClient : ISeriesTarget, IDisposable
     }
 
     /// <inheritdoc />
+    /// <inheritdoc/>
+    public async Task<TargetAnswer<TargetShow>> ShowAsync(RequestConfig to, int tvdbId, CancellationToken cancellationToken)
+    {
+        var answer = await GetAsync(to.SonarrUrl, to.SonarrKey, string.Create(CultureInfo.InvariantCulture, $"series?tvdbId={tvdbId}"), cancellationToken).ConfigureAwait(false);
+        if (answer is not { Status: 200, Json: { ValueKind: JsonValueKind.Array } list })
+        {
+            return new TargetAnswer<TargetShow>(Why(answer), null);
+        }
+
+        foreach (var json in list.EnumerateArray().Where(j => Number(j, "tvdbId") == tvdbId))
+        {
+            if (Number(json, "id") is not (> 0 and var id) || PlainText.Line(Text(json, "title"), MaxTitle) is not { } title
+                || !json.TryGetProperty("seasons", out var seasons) || seasons.ValueKind != JsonValueKind.Array)
+            {
+                return new TargetAnswer<TargetShow>(TargetReply.Unavailable, null);
+            }
+
+            var read = seasons.EnumerateArray()
+                .Select(x => Number(x, "seasonNumber") is >= 0 and var number && Flag(x, "monitored") is { } monitored
+                    ? new TargetShowSeason(number, monitored, x.TryGetProperty("statistics", out var st) && st.TryGetProperty("nextAiring", out var next) && next.ValueKind == JsonValueKind.String)
+                    : null)
+                .ToArray();
+            return read.Any(x => x is null)
+                ? new TargetAnswer<TargetShow>(TargetReply.Unavailable, null)
+                : new TargetAnswer<TargetShow>(TargetReply.Ok, new TargetShow(id, title, read.OfType<TargetShowSeason>().DistinctBy(x => x.Number).OrderBy(x => x.Number).ToArray()));
+        }
+
+        return new TargetAnswer<TargetShow>(TargetReply.None, null);
+    }
+
+    /// <inheritdoc/>
+    public async Task<TargetAnswer<IReadOnlyList<TargetEpisode>>> EpisodesAsync(RequestConfig to, int seriesId, int season, CancellationToken cancellationToken)
+    {
+        var answer = await GetAsync(to.SonarrUrl, to.SonarrKey, string.Create(CultureInfo.InvariantCulture, $"episode?seriesId={seriesId}&seasonNumber={season}"), cancellationToken).ConfigureAwait(false);
+        if (answer is not { Status: 200, Json: { ValueKind: JsonValueKind.Array } list })
+        {
+            return new TargetAnswer<IReadOnlyList<TargetEpisode>>(Why(answer), null);
+        }
+
+        // Only what is of that series and season, as asked: anything else isn't taken for it.
+        var episodes = list.EnumerateArray()
+            .Where(j => Number(j, "seriesId") == seriesId && Number(j, "seasonNumber") == season)
+            .Select(j => Number(j, "id") is > 0 and var id && Number(j, "episodeNumber") is >= 0 and var number && Flag(j, "monitored") is { } monitored
+                ? new TargetEpisode(id, number, monitored, Flag(j, "hasFile") == true && Number(j, "episodeFileId") is > 0 and var file ? file : null, Time(j, "airDateUtc"))
+                : null)
+            .OfType<TargetEpisode>()
+            .DistinctBy(e => e.Id)
+            .OrderBy(e => e.Number)
+            .ToArray();
+        return new TargetAnswer<IReadOnlyList<TargetEpisode>>(TargetReply.Ok, episodes);
+    }
+
+    /// <inheritdoc/>
+    public async Task<TargetAnswer<TargetFile>> FileAsync(RequestConfig to, int fileId, CancellationToken cancellationToken)
+    {
+        var answer = await GetAsync(to.SonarrUrl, to.SonarrKey, string.Create(CultureInfo.InvariantCulture, $"episodefile/{fileId}"), cancellationToken).ConfigureAwait(false);
+        if (answer is not { Status: 200, Json: { ValueKind: JsonValueKind.Object } json } || Number(json, "id") != fileId)
+        {
+            return new TargetAnswer<TargetFile>(answer.Status == 404 ? TargetReply.None : Why(answer), null);
+        }
+
+        var quality = json.TryGetProperty("quality", out var q) && q.TryGetProperty("quality", out var inner) ? PlainText.Line(Text(inner, "name"), MaxName) : null;
+        var languages = json.TryGetProperty("languages", out var l) && l.ValueKind == JsonValueKind.Array
+            ? l.EnumerateArray().Select(x => PlainText.Line(Text(x, "name"), MaxName)).OfType<string>().Distinct().Take(MaxLanguages).ToArray()
+            : [];
+        var media = json.TryGetProperty("mediaInfo", out var m) ? m : default;
+        var size = json.TryGetProperty("size", out var z) && z.ValueKind == JsonValueKind.Number && z.TryGetInt64(out var bytes) && bytes >= 0 ? bytes : 0;
+        return new TargetAnswer<TargetFile>(TargetReply.Ok, new TargetFile(fileId, quality ?? "Unknown", languages, Split(Text(media, "audioLanguages")), Split(Text(media, "subtitles")), size));
+    }
+
+    /// <inheritdoc/>
+    public Task<TargetReply> SearchAsync(RequestConfig to, IReadOnlyList<int> episodeIds, CancellationToken cancellationToken) =>
+        SendAsync(to, HttpMethod.Post, "command", new { name = "EpisodeSearch", episodeIds }, cancellationToken);
+
+    /// <inheritdoc/>
+    public async Task<TargetReply> MonitorAsync(RequestConfig to, int seriesId, int season, IReadOnlyList<int> episodeIds, CancellationToken cancellationToken)
+    {
+        // Only that season is named: the rest are left as they are.
+        var passed = await SendAsync(to, HttpMethod.Post, "seasonpass", new { series = new[] { new { id = seriesId, seasons = new[] { new { seasonNumber = season, monitored = true } } } } }, cancellationToken).ConfigureAwait(false);
+        return passed != TargetReply.Ok || episodeIds.Count == 0
+            ? passed
+            : await SendAsync(to, HttpMethod.Put, "episode/monitor", new { episodeIds, monitored = true }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public Task<TargetReply> DeleteFileAsync(RequestConfig to, int fileId, CancellationToken cancellationToken) =>
+        SendAsync(to, HttpMethod.Delete, string.Create(CultureInfo.InvariantCulture, $"episodefile/{fileId}"), null, cancellationToken);
+
     public void Dispose()
     {
         _reads.Dispose();
         _adds.Dispose();
+    }
+
+    private static IReadOnlyList<string> Split(string? languages) =>
+        (languages ?? string.Empty).Split('/', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => PlainText.Line(x, MaxName)).OfType<string>().Distinct().Take(MaxLanguages).ToArray();
+
+    private static DateTime? Time(JsonElement json, string name) =>
+        Text(json, name) is { } raw && DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? at : null;
+
+    private async Task<TargetReply> SendAsync(RequestConfig to, HttpMethod method, string path, object? body, CancellationToken cancellationToken)
+    {
+        if (to.SonarrUrl is null || to.SonarrKey is null)
+        {
+            return TargetReply.Unavailable;
+        }
+
+        using var message = Message(method, to.SonarrUrl, to.SonarrKey, path);
+        if (body is not null)
+        {
+            message.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body));
+            message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        }
+
+        var answer = await _reads.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        return answer.Status switch
+        {
+            >= 200 and < 300 => TargetReply.Ok,
+            404 when method == HttpMethod.Delete => TargetReply.None,
+            400 or 409 or 422 => TargetReply.NotOne,
+            _ => Why(answer),
+        };
     }
 
     private static TargetReply Why(OutsideAnswer answer) => answer.Status is 401 or 403 ? TargetReply.Refused : TargetReply.Unavailable;

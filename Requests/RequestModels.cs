@@ -40,6 +40,12 @@ public sealed record RequestError(string Code)
     /// <summary>That problem can't be reported of that item (missing episodes of one episode).</summary>
     public static readonly RequestError NotReportable = new("not-reportable");
 
+    /// <summary>There is nothing for that fix to do: nothing missing, a season looked for already, no file.</summary>
+    public static readonly RequestError NothingToDo = new("nothing-to-do");
+
+    /// <summary>Sonarr doesn't have the series, the season or the episode.</summary>
+    public static readonly RequestError NotInTarget = new("not-in-sonarr");
+
     /// <summary>No such request, or not theirs (the answer never says which).</summary>
     public static readonly RequestError NotFound = new("not-found");
 
