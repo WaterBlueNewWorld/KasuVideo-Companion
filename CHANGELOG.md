@@ -19,7 +19,8 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
   retry names a quality profile and a root folder Sonarr offers, or is refused.
 - **Reports of problems with series**, on and off with series requests: members report missing
   episodes, the quality, the language, the wrong series or something else about a series, a season
-  or an episode they can see; the same problem is one report with everyone in it, and there is no limit on how many are open.
+  or an episode they can see; the same problem is one report with everyone in it; one open report each per item, whose note they can
+  change; no limit on how many are open.
   Administrators read what Sonarr has of it and fix with one press: search, add a season Sonarr
   doesn't look for, or replace an episode's file; then resolve or dismiss, with an answer. Routes
   under `/KasuVideo/Requests/Reports`; kept in `series-reports.json`.

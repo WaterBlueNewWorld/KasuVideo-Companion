@@ -94,6 +94,18 @@ public class ReportsController : RequestControllerBase
         return _desk.Withdraw(caller, id) is { } error ? Refuse(error) : NoContent();
     }
 
+    /// <summary>For members: changes what they said in an open report of theirs.</summary>
+    /// <param name="id">The report.</param>
+    /// <param name="input">The note.</param>
+    /// <returns>The report as they see it, or why not.</returns>
+    [HttpPut("Mine/{id:guid}")]
+    [Authorize]
+    public async Task<ActionResult<MyReport>> Edit([FromRoute] Guid id, [FromBody] ReportNoteInput input)
+    {
+        var caller = await CallerAsync().ConfigureAwait(false);
+        return Wait(caller, "report-edit", 10) is { } refusal ? refusal : Answer(_desk.Edit(caller, id, input.Note));
+    }
+
     /// <summary>The reports: the open ones oldest first, or the closed ones newest first.</summary>
     /// <param name="closed">Whether the closed ones are wanted.</param>
     /// <param name="start">How many to pass over.</param>
@@ -206,6 +218,13 @@ public sealed class ReportInput
     public string? Kind { get; set; }
 
     /// <summary>Gets or sets a note (500 characters).</summary>
+    public string? Note { get; set; }
+}
+
+/// <summary>What a member says in their report, changed.</summary>
+public sealed class ReportNoteInput
+{
+    /// <summary>Gets or sets the note (500 characters); nothing clears it.</summary>
     public string? Note { get; set; }
 }
 

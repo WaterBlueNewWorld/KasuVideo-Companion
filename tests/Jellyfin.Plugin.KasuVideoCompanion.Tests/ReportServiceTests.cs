@@ -29,6 +29,14 @@ public sealed class ReportServiceTests
 
     private ReportService Open() => _reports = new ReportService(new ReportStore(_file, _world.Clock), new RequestGate(_world.People), _library, () => _world.Settings, _world.Clock, NullLogger<ReportService>.Instance);
 
+    /// <summary>One more member.</summary>
+    private Guid Another()
+    {
+        var id = Guid.NewGuid();
+        _world.People.People[id] = new RequestPerson(false, false, false);
+        return id;
+    }
+
     private SeriesReport Made(Guid who, Guid item, ReportKind kind = ReportKind.Quality, string? note = null)
     {
         var made = _reports.Report(who, item, kind, note);
@@ -64,7 +72,7 @@ public sealed class ReportServiceTests
         Assert.Equal(fits, ReportService.Fits(ReportKind.Missing, scope));
         var item = scope switch { ReportScope.Series => SeriesId, ReportScope.Season => SeasonId, _ => EpisodeId };
         Assert.Equal(fits ? null : RequestError.NotReportable, _reports.Report(Mika, item, ReportKind.Missing, null).Error);
-        Assert.Null(_reports.Report(Mika, item, ReportKind.Other, null).Error);
+        Assert.Null(_reports.Report(Rin, item, ReportKind.Other, null).Error);
     }
 
     [Fact]
@@ -85,9 +93,65 @@ public sealed class ReportServiceTests
         Assert.Single(_reports.Queue(Admin).Value!);
         Assert.Equal(RequestError.AlreadyReported, _reports.Report(Mika, EpisodeId, ReportKind.Quality, null).Error);
 
-        // Another problem, or the same of another item, is another report.
-        Assert.NotEqual(first.Id, Made(Mika, EpisodeId, ReportKind.Language).Id);
+        // Another problem is another report, from someone not in one on that item; the same of another item too.
+        Assert.NotEqual(first.Id, Made(Another(), EpisodeId, ReportKind.Language).Id);
         Assert.NotEqual(first.Id, Made(Mika, SeasonId).Id);
+    }
+
+    [Fact]
+    public void OneOpenReportEachPerItemWhateverIsWrong()
+    {
+        var first = Made(Mika, EpisodeId, ReportKind.Quality);
+        foreach (var kind in new[] { ReportKind.Quality, ReportKind.Language, ReportKind.WrongSeries, ReportKind.Other })
+        {
+            Assert.Equal(RequestError.AlreadyReported, _reports.Report(Mika, EpisodeId, kind, "and this").Error);
+        }
+
+        // Counted into someone else's on that item: the same.
+        var theirs = Made(Rin, SeasonId, ReportKind.Missing);
+        Assert.Equal(theirs.Id, Made(Mika, SeasonId, ReportKind.Missing).Id);
+        Assert.Equal(RequestError.AlreadyReported, _reports.Report(Mika, SeasonId, ReportKind.Other, null).Error);
+
+        // Another item is another report; once theirs is closed or taken back, they report again.
+        Assert.Null(_reports.Report(Mika, SeriesId, ReportKind.Other, null).Error);
+        Assert.Null(_reports.Resolve(Admin, first.Id, _reports.Get(Admin, first.Id).Value!.Revision, null).Error);
+        Assert.Null(_reports.Report(Mika, EpisodeId, ReportKind.Language, null).Error);
+        Assert.Null(_reports.Withdraw(Mika, theirs.Id).Error);
+        Assert.Null(_reports.Report(Mika, SeasonId, ReportKind.Other, null).Error);
+        Assert.Equal(1, _reports.Queue(Admin).Value!.Count(r => r.Id == theirs.Id && r.Reporters.Count == 1));
+    }
+
+    [Fact]
+    public void WhatTheySaidCanBeChangedWhileItIsOpen()
+    {
+        var report = Made(Mika, EpisodeId, ReportKind.Quality, "blocky");
+        Made(Rin, EpisodeId, ReportKind.Quality, "very blocky");
+        var before = _reports.Get(Admin, report.Id).Value!.Revision;
+        _world.Clock.Advance(TimeSpan.FromMinutes(3));
+        var edited = _reports.Edit(Mika, report.Id, "  blocky\nfrom 10:00\tto 12:00 ");
+        Assert.Null(edited.Error);
+        var mika = edited.Value!.Reporters.Single(p => p.UserId == Mika);
+        Assert.Equal(("blocky from 10:00 to 12:00", _world.Clock.GetUtcNow().UtcDateTime), (mika.Note, mika.EditedAt));
+        Assert.Equal(("very blocky", (DateTime?)null), (edited.Value.Reporters.Single(p => p.UserId == Rin).Note, edited.Value.Reporters.Single(p => p.UserId == Rin).EditedAt));
+        Assert.Equal(before + 1, edited.Value.Revision);
+        Assert.Equal(edited.Value.Reporters, Open().Get(Admin, report.Id).Value!.Reporters);
+
+        // The same words change nothing; nothing clears it; it is cut to the longest note.
+        Assert.Equal(before + 1, _reports.Edit(Mika, report.Id, "blocky from 10:00 to 12:00").Value!.Revision);
+        Assert.Null(_reports.Edit(Mika, report.Id, "   ").Value!.Reporters.Single(p => p.UserId == Mika).Note);
+        Assert.Equal(ReportService.MaxNote, _reports.Edit(Mika, report.Id, new string('x', 900)).Value!.Reporters.Single(p => p.UserId == Mika).Note!.Length);
+
+        // Only their own, only while open, only members.
+        Assert.Equal(RequestError.NotFound, _reports.Edit(Mika, Guid.NewGuid(), "x").Error);
+        var other = Made(Rin, SeasonId);
+        Assert.Equal(RequestError.NotFound, _reports.Edit(Mika, other.Id, "x").Error);
+        foreach (var (who, error) in new[] { (Guid.Empty, RequestError.NoUser), (Disabled, RequestError.NoUser), (Guest, RequestError.Guest) })
+        {
+            Assert.Equal(error, _reports.Edit(who, report.Id, "x").Error);
+        }
+
+        Assert.Null(_reports.Dismiss(Admin, report.Id, _reports.Get(Admin, report.Id).Value!.Revision, null).Error);
+        Assert.Equal(RequestError.State, _reports.Edit(Mika, report.Id, "x").Error);
     }
 
     [Fact]

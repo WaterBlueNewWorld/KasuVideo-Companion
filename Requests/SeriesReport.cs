@@ -81,7 +81,8 @@ public sealed record ReportedItem(
 /// <param name="UserId">Who.</param>
 /// <param name="At">When.</param>
 /// <param name="Note">What they said, if anything.</param>
-public sealed record Reporter(Guid UserId, DateTime At, string? Note);
+/// <param name="EditedAt">When they last changed what they said; null if never.</param>
+public sealed record Reporter(Guid UserId, DateTime At, string? Note, DateTime? EditedAt = null);
 
 /// <summary>Something an administrator did about a report, from KasuVideo.</summary>
 /// <param name="At">When.</param>

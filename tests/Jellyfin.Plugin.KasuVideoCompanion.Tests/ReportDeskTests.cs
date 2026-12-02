@@ -97,6 +97,14 @@ public sealed class ReportDeskTests
         _target.Files[102] = new TargetFile(102, "HDTV-720p", ["Japanese"], ["jpn"], ["eng", "spa"], 123456);
     }
 
+    /// <summary>One more member.</summary>
+    private Guid Another()
+    {
+        var id = Guid.NewGuid();
+        _world.People.People[id] = new RequestPerson(false, false, false) { Name = "Another" };
+        return id;
+    }
+
     private SeriesReport Made(Guid who, Guid item, ReportKind kind) => _reports.Report(who, item, kind, "note of " + who.ToString()[..4]).Value!;
 
     private SeriesReport Now(Guid id) => _reports.Get(Admin, id).Value!;
@@ -119,13 +127,34 @@ public sealed class ReportDeskTests
     }
 
     [Fact]
+    public void AnEditedNoteIsToldAsTheirsAndMarkedForAdministrators()
+    {
+        var report = Made(Mika, EpisodeId, ReportKind.Quality);
+        Made(Rin, EpisodeId, ReportKind.Quality);
+        _world.Clock.Advance(TimeSpan.FromMinutes(2));
+        var mine = _desk.Edit(Mika, report.Id, "From 10:00").Value!;
+        Assert.Equal(("From 10:00", 1, "open"), (mine.Note, mine.Others, mine.State));
+        var seen = _desk.Queue(Admin, false, 0, 10).Value!.Reports.Single();
+        Assert.Equal(
+            [("Mika", "From 10:00", (DateTime?)_world.Clock.GetUtcNow().UtcDateTime), ("Rin", "note of 2222", (DateTime?)null)],
+            seen.Reporters.Select(p => (p.Name, p.Note, p.EditedAt)));
+        Assert.Equal(RequestError.NotFound, _desk.Edit(Admin, report.Id, "x").Error);
+    }
+
+    [Fact]
     public void KindsAndStatesHaveTheirNames()
     {
-        var names = new List<string>();
-        foreach (var kind in new[] { ReportKind.Missing, ReportKind.Quality, ReportKind.Language, ReportKind.WrongSeries, ReportKind.Other })
+        // One open report each per item: five items, one problem each.
+        Guid Season(int number)
         {
-            names.Add(_desk.Report(Mika, SeriesId, kind, null).Value!.Kind);
+            var id = Guid.NewGuid();
+            _library.Items[id] = new ReportedItem(id, ReportScope.Season, SeriesId, "Elf", 100, 5, number, null, null, null);
+            return id;
         }
+
+        var items = new[] { SeriesId, SeasonId, EpisodeId, Season(2), Season(3) };
+        var kinds = new[] { ReportKind.Missing, ReportKind.Quality, ReportKind.Language, ReportKind.WrongSeries, ReportKind.Other };
+        var names = items.Zip(kinds, (item, kind) => _desk.Report(Mika, item, kind, null).Value!.Kind).ToList();
 
         Assert.Equal(["missing", "quality", "language", "wrong-series", "other"], names);
         var reports = _reports.Queue(Admin).Value!;
@@ -270,7 +299,7 @@ public sealed class ReportDeskTests
         var wrong = Made(Mika, EpisodeId, ReportKind.WrongSeries);
         Assert.Equal(["search"], (await _desk.FactsAsync(Admin, wrong.Id, CancellationToken.None)).Value!.Can);
         _target.Episodes[1][1] = _target.Episodes[1][1] with { FileId = null };
-        var bare = Made(Mika, EpisodeId, ReportKind.Quality);
+        var bare = Made(Another(), EpisodeId, ReportKind.Quality);
         Assert.Equal(["search"], (await _desk.FactsAsync(Admin, bare.Id, CancellationToken.None)).Value!.Can);
     }
 
@@ -391,7 +420,7 @@ public sealed class ReportDeskTests
         var report = Made(Mika, SeriesId, ReportKind.Missing);
         Assert.Equal(RequestError.NothingToDo, (await _desk.AddSeasonAsync(Admin, report.Id, report.Revision, 1, CancellationToken.None)).Error);
         Assert.Equal(RequestError.NotInTarget, (await _desk.AddSeasonAsync(Admin, report.Id, report.Revision, 8, CancellationToken.None)).Error);
-        var quality = Made(Mika, SeriesId, ReportKind.Quality);
+        var quality = Made(Another(), SeriesId, ReportKind.Quality);
         Assert.Equal(RequestError.NotReportable, (await _desk.AddSeasonAsync(Admin, quality.Id, quality.Revision, 2, CancellationToken.None)).Error);
         var season = Made(Rin, SeasonId, ReportKind.Missing);
         Assert.Equal(RequestError.NotReportable, (await _desk.AddSeasonAsync(Admin, season.Id, season.Revision, 2, CancellationToken.None)).Error);
@@ -424,7 +453,7 @@ public sealed class ReportDeskTests
         var wrong = Made(Mika, EpisodeId, ReportKind.WrongSeries);
         Assert.Equal(RequestError.NotReportable, (await _desk.ReplaceAsync(Admin, wrong.Id, wrong.Revision, CancellationToken.None)).Error);
         _target.Episodes[1][1] = _target.Episodes[1][1] with { FileId = null };
-        var bare = Made(Mika, EpisodeId, ReportKind.Quality);
+        var bare = Made(Another(), EpisodeId, ReportKind.Quality);
         Assert.Equal(RequestError.NothingToDo, (await _desk.ReplaceAsync(Admin, bare.Id, bare.Revision, CancellationToken.None)).Error);
         Assert.DoesNotContain(_target.Calls, c => c.StartsWith("delete", StringComparison.Ordinal));
     }

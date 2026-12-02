@@ -7,7 +7,8 @@ namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
 
 /// <summary>
 /// Reports of problems with series in the library, and their rules: who may report what, the same
-/// problem counted once, and administrators' decisions on a revision they saw. There is no limit on
+/// problem counted once, one open report per member and item (what else they noticed goes in its
+/// note, which they may change), and administrators' decisions on a revision they saw. There is no limit on
 /// how many open reports a member is in (the owner's decision); the routes limit how often. What an item is comes from the library, never from a browser. Reports are on and off
 /// with series requests.
 /// </summary>
@@ -91,11 +92,13 @@ public sealed class ReportService
         var now = Now;
         return _store.Update<RequestResult<SeriesReport>>(all =>
         {
-            var same = all.Find(r => r.IsOpen() && r.Kind == kind && r.Item.ItemId == item.ItemId);
-            if (same?.Reporters.Any(p => p.UserId == callerId) == true)
+            // One open report each per item, whatever is wrong: what else they noticed goes in its note.
+            if (all.Any(r => r.IsOpen() && r.Item.ItemId == item.ItemId && r.Reporters.Any(p => p.UserId == callerId)))
             {
                 return (RequestError.AlreadyReported, false);
             }
+
+            var same = all.Find(r => r.IsOpen() && r.Kind == kind && r.Item.ItemId == item.ItemId);
 
             var me = new Reporter(callerId, now, said);
             if (same is not null)
@@ -165,6 +168,37 @@ public sealed class ReportService
                 var now = Now;
                 var left = report.Reporters.Where(p => p.UserId != callerId).ToArray();
                 return (Put(all, report with { Reporters = left, State = left.Length == 0 ? ReportState.Withdrawn : ReportState.Open }, now), true);
+            }));
+
+    /// <summary>Changes what the caller said in an open report they are part of. The same words change nothing.</summary>
+    /// <param name="callerId">Who.</param>
+    /// <param name="id">The report.</param>
+    /// <param name="note">What they say now; nothing clears it.</param>
+    /// <returns>The report, or why not.</returns>
+    public RequestResult<SeriesReport> Edit(Guid callerId, Guid id, string? note) => Guarded<SeriesReport>(() =>
+        _gate.Member(callerId).Error is { } refusal
+            ? refusal
+            : _store.Update<RequestResult<SeriesReport>>(all =>
+            {
+                if (all.Find(r => r.Id == id && r.Reporters.Any(p => p.UserId == callerId)) is not { } report)
+                {
+                    return (RequestError.NotFound, false);
+                }
+
+                if (!report.IsOpen())
+                {
+                    return (RequestError.State, false);
+                }
+
+                var said = PlainText.Line(note, MaxNote);
+                if (report.Reporters.First(p => p.UserId == callerId).Note == said)
+                {
+                    return (report, false);
+                }
+
+                var now = Now;
+                var reporters = report.Reporters.Select(p => p.UserId == callerId ? p with { Note = said, EditedAt = now } : p).ToArray();
+                return (Put(all, report with { Reporters = reporters }, now), true);
             }));
 
     /// <summary>Every report, for administrators.</summary>

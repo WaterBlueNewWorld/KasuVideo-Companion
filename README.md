@@ -120,10 +120,11 @@ on and off with series requests:
 | Route | Who | What |
 | --- | --- | --- |
 | `GET Status` | Members, 60 a minute | `{ "Enabled", "Open" }`: whether reports can be made, and how many open ones the caller is in. There is no limit on how many. |
-| `POST` (no more path) | Members, 10 a minute | `{ "ItemId", "Kind", "Note" }`: a series, season or episode they can see; `Kind` is `missing` (not of an episode), `quality`, `language`, `wrong-series` or `other`; `Note` 500 characters. The same problem with the same item, open, counts them in instead. Answers it as in `Mine`. |
+| `POST` (no more path) | Members, 10 a minute | `{ "ItemId", "Kind", "Note" }`: a series, season or episode they can see; `Kind` is `missing` (not of an episode), `quality`, `language`, `wrong-series` or `other`; `Note` 500 characters. The same problem with the same item, open, counts them in instead. A member already in an open report on that item, whatever is wrong, is refused (`already-reported`): they change its note instead. Answers it as in `Mine`. |
 | `GET Mine` | Members, 60 a minute | `{ "Reports": [{ "Id", "Kind", "Item", "Note", "Others", "State", "Answer", "WorkedOn", "CreatedAt", "ChangedAt" }] }`, newest first. `Item` is what it is about (`Scope`: `Series`, `Season` or `Episode`, the series' name and ids, the numbers); `Others` how many others reported it; `State` `open`, `resolved`, `dismissed` or `withdrawn`; never who else, nor who decided. |
+| `PUT Mine/{id:guid}` | Members, 10 a minute | `{ "Note" }`: changes what they said in an open report of theirs (500 characters; nothing clears it). Answers it as in `Mine`. |
 | `DELETE Mine/{id:guid}` | Members, 10 a minute | Takes them out of an open report; one nobody is in any more is withdrawn. |
-| `GET Queue` | Administrators | `?closed=&start=&limit=` (1–100): `{ "Total", "Reports" }`, the open ones oldest first or the closed ones newest first, each with its `Revision`, `Kind`, `Item`, `Reporters` (`Name`, `At`, `Note`), `State`, `DecidedByName`, `Answer` and `Actions` (`At`, `ByName`, `What`, `Season`, `Outcome`). |
+| `GET Queue` | Administrators | `?closed=&start=&limit=` (1–100): `{ "Total", "Reports" }`, the open ones oldest first or the closed ones newest first, each with its `Revision`, `Kind`, `Item`, `Reporters` (`Name`, `At`, `Note`, `EditedAt`: when they last changed it, or null), `State`, `DecidedByName`, `Answer` and `Actions` (`At`, `ByName`, `What`, `Season`, `Outcome`). |
 | `GET Queue/{id:guid}/Facts` | Administrators, 30 a minute | What Sonarr has of it: `{ "InTarget", "Title", "TvdbId", "Seasons", "Episode", "Can" }`. `Seasons` (all of a series, the one of a season or an episode): `Number`, `Monitored`, `Episodes`, `Aired`, `Files`, `Missing` (aired, monitored, without a file), `MoreToCome`. `Episode`: its `File` (`Quality`, `Languages`, `Audio`, `Subtitles`, `Size`). `Can`: `search`, `add-season`, `replace`. |
 | `POST Queue/{id:guid}/Search` | Administrators, 10 a minute with the next two | `{ "Revision", "Season" }`: Sonarr looks for the episode, or for what is missing of the season, or of the series (of `Season` only, if given). |
 | `POST Queue/{id:guid}/AddSeason` | Administrators | `{ "Revision", "Season" }`, for missing episodes: Sonarr looks for a season it didn't (and each of its episodes) from now on, and now for those that aired. |
@@ -336,7 +337,9 @@ Members report a problem with a series, a season or an episode they can see: epi
 quality, the language, the wrong series, or something else, with a note. What the item is, the
 companion reads from the library itself; parental control holds, and what a member can't see answers
 as if it didn't exist. The same problem with the same item is one report, with everyone who reported
-it. There is no limit on how many open reports a member is in; reporting is limited to ten a minute.
+it. A member is in one open report per item at most: what else they noticed goes in its note, which
+they can change while it is open (administrators see that it was). There is no limit on how many open
+reports a member is in; reporting is limited to ten a minute.
 Guests never report.
 
 An administrator reads what Sonarr has of it, found by the series' TVDB id: for a series every season,

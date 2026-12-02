@@ -418,7 +418,7 @@ public class RequestConfigTests
         { "RequestAdmin", "POST Settings" }, { "RequestAdmin", "DELETE Settings/Keys/Sonarr" }, { "RequestAdmin", "DELETE Settings/Keys/Tmdb" },
         { "RequestAdmin", "GET Settings/Choices" }, { "RequestAdmin", "POST Check/Tmdb" }, { "RequestAdmin", "POST Check/Sonarr" },
         { "Reports", "GET Status" }, { "Reports", "POST " }, { "Reports", "GET Mine" }, { "Reports", "DELETE Mine/{id:guid}" },
-        { "Reports", "GET Queue" }, { "Reports", "GET Queue/{id:guid}/Facts" }, { "Reports", "POST Queue/{id:guid}/Search" },
+        { "Reports", "GET Queue" }, { "Reports", "GET Queue/{id:guid}/Facts" }, { "Reports", "POST Queue/{id:guid}/Search" }, { "Reports", "PUT Mine/{id:guid}" },
         { "Reports", "POST Queue/{id:guid}/AddSeason" }, { "Reports", "POST Queue/{id:guid}/Replace" },
         { "Reports", "POST Queue/{id:guid}/Resolve" }, { "Reports", "POST Queue/{id:guid}/Dismiss" },
     };

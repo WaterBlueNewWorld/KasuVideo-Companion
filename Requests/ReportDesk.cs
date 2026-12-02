@@ -20,7 +20,8 @@ public sealed record MyReport(Guid Id, string Kind, ReportedItem Item, string? N
 /// <param name="Name">Their name; null when they're gone.</param>
 /// <param name="At">When.</param>
 /// <param name="Note">What they said.</param>
-public sealed record ReporterView(string? Name, DateTime At, string? Note);
+/// <param name="EditedAt">When they last changed it; null if never.</param>
+public sealed record ReporterView(string? Name, DateTime At, string? Note, DateTime? EditedAt);
 
 /// <summary>Something done about a report, as administrators see it.</summary>
 /// <param name="At">When.</param>
@@ -134,6 +135,17 @@ public sealed class ReportDesk
     /// <param name="id">The report.</param>
     /// <returns>Nothing, or why not.</returns>
     public RequestError? Withdraw(Guid callerId, Guid id) => _reports.Withdraw(callerId, id).Error;
+
+    /// <summary>Changes what the caller said in an open report of theirs.</summary>
+    /// <param name="callerId">Who.</param>
+    /// <param name="id">The report.</param>
+    /// <param name="note">What they say now.</param>
+    /// <returns>The report as they see it, or why not.</returns>
+    public RequestResult<MyReport> Edit(Guid callerId, Guid id, string? note)
+    {
+        var edited = _reports.Edit(callerId, id, note);
+        return edited.Value is { } report ? Told(report, callerId) : edited.Error!;
+    }
 
     /// <summary>A page of the reports: the open ones oldest first, the closed ones newest first.</summary>
     /// <param name="adminId">Who asks.</param>
@@ -334,7 +346,7 @@ public sealed class ReportDesk
         report.Revision,
         NameOf(report.Kind),
         report.Item,
-        report.Reporters.Select(p => new ReporterView(_people.Find(p.UserId)?.Name, p.At, p.Note)).ToArray(),
+        report.Reporters.Select(p => new ReporterView(_people.Find(p.UserId)?.Name, p.At, p.Note, p.EditedAt)).ToArray(),
         NameOf(report.State),
         report.DecidedBy is { } by ? _people.Find(by)?.Name : null,
         report.Answer,
