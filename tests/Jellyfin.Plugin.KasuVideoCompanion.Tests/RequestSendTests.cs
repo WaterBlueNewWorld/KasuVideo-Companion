@@ -98,8 +98,17 @@ public sealed class FakeTarget : ISeriesTarget
         DownloadsFail is { } fails ? new TargetAnswer<TargetDownloads>(fails, null)
         : new TargetAnswer<TargetDownloads>(TargetReply.Ok, new TargetDownloads(Downloads.GetValueOrDefault(seriesId) ?? [])));
 
-    public Task<TargetAnswer<TargetChoices>> ChoicesAsync(RequestConfig to, CancellationToken cancellationToken) =>
-        Task.FromResult(FindFails is { } fails ? new TargetAnswer<TargetChoices>(fails, null) : new TargetAnswer<TargetChoices>(TargetReply.Ok, new TargetChoices([new(4, "HD")], [new("/tv", true)])));
+    /// <summary>Gets or sets what the target offers.</summary>
+    public TargetChoices Choices { get; set; } = new([new(4, "HD")], [new("/tv", true)]);
+
+    /// <summary>Gets how often it was asked what it offers.</summary>
+    public int ChoicesAsked { get; private set; }
+
+    public Task<TargetAnswer<TargetChoices>> ChoicesAsync(RequestConfig to, CancellationToken cancellationToken)
+    {
+        ChoicesAsked++;
+        return Task.FromResult(FindFails is { } fails ? new TargetAnswer<TargetChoices>(fails, null) : new TargetAnswer<TargetChoices>(TargetReply.Ok, Choices));
+    }
 
     public Task<TargetReply> CheckAsync(string url, string key, CancellationToken cancellationToken) => Task.FromResult(TargetReply.Ok);
 

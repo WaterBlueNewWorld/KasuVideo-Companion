@@ -15,7 +15,8 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
   administrator approves with a quality profile, a root folder and a kind; the companion adds the
   series to Sonarr with those seasons and nothing else, and has it look for them. Routes under
   `/KasuVideo/Requests`; the `seriesRequests` capability. One's own requests and the queue name
-  each series in the reader's language (`?language=`), where TMDB answers in time.
+  each series in the reader's language (`?language=`), where TMDB answers in time. An approval or a
+  retry names a quality profile and a root folder Sonarr offers, or is refused.
 - **What becomes of a send is found out, never guessed:** an add that a crash, a full disk or a
   lost answer cut off is asked about, and no series is added twice. A series that was in Sonarr
   before is an administrator's to decide on.

@@ -65,7 +65,7 @@ public class RequestAdminController : RequestControllerBase
     [HttpPost("Queue/{id:guid}/Approve")]
     [Authorize(Policy = Policies.RequiresElevation)]
     public async Task<ActionResult<QueuedRequest>> Approve([FromRoute] Guid id, [FromBody] DecisionInput input) =>
-        Answer(_desk.Seen(_requests.Approve(await CallerAsync().ConfigureAwait(false), id, input.Revision, input.Options)));
+        Answer(await _desk.ApproveAsync(await CallerAsync().ConfigureAwait(false), id, input.Revision, input.Options, HttpContext.RequestAborted).ConfigureAwait(false));
 
     /// <summary>Says no to a request that isn't on its way.</summary>
     /// <param name="id">The request.</param>
@@ -83,7 +83,7 @@ public class RequestAdminController : RequestControllerBase
     [HttpPost("Queue/{id:guid}/Retry")]
     [Authorize(Policy = Policies.RequiresElevation)]
     public async Task<ActionResult<QueuedRequest>> Retry([FromRoute] Guid id, [FromBody] DecisionInput input) =>
-        Answer(_desk.Seen(_requests.Retry(await CallerAsync().ConfigureAwait(false), id, input.Revision, input.Options)));
+        Answer(await _desk.RetryAsync(await CallerAsync().ConfigureAwait(false), id, input.Revision, input.Options, HttpContext.RequestAborted).ConfigureAwait(false));
 
     /// <summary>Accepts that the series is (or will be) there by other means.</summary>
     /// <param name="id">The request.</param>

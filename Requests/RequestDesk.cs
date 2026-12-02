@@ -350,6 +350,62 @@ public sealed class RequestDesk
     /// <returns>The request, or why not.</returns>
     public RequestResult<QueuedRequest> Seen(RequestResult<SeriesRequest> decided) => decided.Value is { } request ? Seen(request) : decided.Error!;
 
+    /// <summary>
+    /// Approves a pending request with <paramref name="options"/>, if they are among what the target
+    /// offers (<see cref="NotOfferedAsync"/>).
+    /// </summary>
+    /// <param name="adminId">Who approves.</param>
+    /// <param name="id">The request.</param>
+    /// <param name="revision">The revision it was seen at.</param>
+    /// <param name="options">What to send it with.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns>The request, or why not.</returns>
+    public async Task<RequestResult<QueuedRequest>> ApproveAsync(Guid adminId, Guid id, int revision, SendOptions? options, CancellationToken cancellationToken) =>
+        _requests.Queue(adminId).Error ?? await NotOfferedAsync(options, cancellationToken).ConfigureAwait(false)
+        ?? Seen(_requests.Approve(adminId, id, revision, options));
+
+    /// <summary>
+    /// Sends a request again, with <paramref name="options"/> (if any) among what the target offers.
+    /// </summary>
+    /// <param name="adminId">Who sends it.</param>
+    /// <param name="id">The request.</param>
+    /// <param name="revision">The revision it was seen at.</param>
+    /// <param name="options">What to send it with; null for what it was approved with.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns>The request, or why not.</returns>
+    public async Task<RequestResult<QueuedRequest>> RetryAsync(Guid adminId, Guid id, int revision, SendOptions? options, CancellationToken cancellationToken) =>
+        _requests.Queue(adminId).Error ?? await NotOfferedAsync(options, cancellationToken).ConfigureAwait(false)
+        ?? Seen(_requests.Retry(adminId, id, revision, options));
+
+    /// <summary>
+    /// Whether <paramref name="options"/> are among what the target offers: one of its quality
+    /// profiles and a root folder it can use. KasuVideo offers only those, but a request to the
+    /// companion could name any. When the target can't be asked just now, they are taken as they are,
+    /// so that approving doesn't wait for it: sending says what it thinks of them.
+    /// </summary>
+    /// <param name="options">The options; null passes.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns><see cref="RequestError.BadOptions"/>, or null.</returns>
+    public async Task<RequestError?> NotOfferedAsync(SendOptions? options, CancellationToken cancellationToken)
+    {
+        if (options is null)
+        {
+            return null;
+        }
+
+        var choices = await _target.ChoicesAsync(_config(), cancellationToken).ConfigureAwait(false);
+        if (choices.Value is not { } offered)
+        {
+            return null;
+        }
+
+        var folder = options.RootFolder.TrimEnd('/');
+        return offered.Profiles.Any(p => p.Id == options.ProfileId)
+            && offered.RootFolders.Any(f => f.Accessible && string.Equals(f.Path.TrimEnd('/'), folder, StringComparison.Ordinal))
+            ? null
+            : RequestError.BadOptions;
+    }
+
     /// <summary>What a request can be approved with, for administrators.</summary>
     /// <param name="adminId">Who asks.</param>
     /// <param name="cancellationToken">Stops it.</param>

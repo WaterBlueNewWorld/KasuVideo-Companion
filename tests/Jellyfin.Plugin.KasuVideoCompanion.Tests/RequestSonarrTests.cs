@@ -879,6 +879,52 @@ public sealed class RequestDeskTests : IDisposable
     }
 
     [Fact]
+    public async Task OnlyWhatTheTargetOffersIsApprovedWith()
+    {
+        var request = _world.Make(Mika);
+        async Task<RequestError?> Approve(SendOptions options) =>
+            (await Desk.ApproveAsync(Admin, request.Id, _world.Get(request.Id).Revision, options, CancellationToken.None)).Error;
+        Assert.Equal(RequestError.BadOptions, await Approve(new SendOptions(99, "/tv", SeriesType.Standard)));
+        Assert.Equal(RequestError.BadOptions, await Approve(new SendOptions(4, "/etc", SeriesType.Standard)));
+        Assert.Equal(RequestError.BadOptions, await Approve(new SendOptions(4, "/TV", SeriesType.Standard)));
+        _target.Choices = new TargetChoices([new(4, "HD")], [new("/tv", true), new("/gone", false)]);
+        Assert.Equal(RequestError.BadOptions, await Approve(new SendOptions(4, "/gone", SeriesType.Standard)));
+        Assert.Equal(RequestState.Pending, _world.Get(request.Id).State);
+        Assert.Null(await Approve(new SendOptions(4, "/tv/", SeriesType.Anime)));
+        Assert.Equal(RequestState.Approved, _world.Get(request.Id).State);
+    }
+
+    [Fact]
+    public async Task ATargetThatCantBeAskedDoesntHoldAnApprovalUp()
+    {
+        var request = _world.Make(Mika);
+        _target.FindFails = TargetReply.Unavailable;
+        Assert.Null((await Desk.ApproveAsync(Admin, request.Id, request.Revision, new SendOptions(99, "/anywhere", SeriesType.Standard), CancellationToken.None)).Error);
+        Assert.Equal(RequestState.Approved, _world.Get(request.Id).State);
+    }
+
+    [Fact]
+    public async Task ARetryIsCheckedTooAndWithoutOptionsKeepsItsOwn()
+    {
+        var failed = _world.Reach(RequestState.Failed);
+        Assert.Equal(RequestError.BadOptions, (await Desk.RetryAsync(Admin, failed.Id, failed.Revision, new SendOptions(99, "/tv", SeriesType.Standard), CancellationToken.None)).Error);
+        Assert.Equal(RequestState.Failed, _world.Get(failed.Id).State);
+        Assert.Null((await Desk.RetryAsync(Admin, failed.Id, failed.Revision, null, CancellationToken.None)).Error);
+        Assert.Equal(RequestState.Approved, _world.Get(failed.Id).State);
+    }
+
+    [Fact]
+    public async Task OnlyAdministratorsGetAsFarAsTheTarget()
+    {
+        var request = _world.Make(Mika);
+        Assert.Equal(RequestError.NotAdmin, (await Desk.ApproveAsync(Mika, request.Id, request.Revision, RequestWorld.Options, CancellationToken.None)).Error);
+        Assert.Equal(RequestError.NotAdmin, (await Desk.RetryAsync(Mika, request.Id, request.Revision, RequestWorld.Options, CancellationToken.None)).Error);
+        Assert.Equal(RequestError.Guest, (await Desk.ApproveAsync(Guest, request.Id, request.Revision, RequestWorld.Options, CancellationToken.None)).Error);
+        Assert.Equal(RequestState.Pending, _world.Get(request.Id).State);
+        Assert.Equal(0, _target.ChoicesAsked);
+    }
+
+    [Fact]
     public async Task TheChoicesAreTheTargetsOrWhyNot()
     {
         Assert.Equal([new TargetProfile(4, "HD")], (await Desk.ChoicesAsync(Admin, CancellationToken.None)).Value!.Profiles);
