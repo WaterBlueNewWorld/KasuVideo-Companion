@@ -105,6 +105,33 @@ public sealed class RequestWorld
         return made.Value!;
     }
 
+    /// <summary>A pending request put in the store as it is, as one made before seasons on their way were refused.</summary>
+    public SeriesRequest MakeBefore(Guid who, int tvdb = 100, params int[] seasons)
+    {
+        var series = Series(tvdb);
+        var now = Clock.GetUtcNow().UtcDateTime;
+        var made = new SeriesRequest
+        {
+            Id = Guid.NewGuid(),
+            Revision = 1,
+            RequesterId = who,
+            TmdbId = series.TmdbId,
+            TvdbId = tvdb,
+            Title = series.Title,
+            Year = series.Year,
+            Seasons = seasons.Length == 0 ? [1] : seasons,
+            State = RequestState.Pending,
+            CreatedAt = now,
+            ChangedAt = now,
+        };
+        Store.Update(all =>
+        {
+            all.Add(made);
+            return (0, true);
+        });
+        return made;
+    }
+
     public SeriesRequest Get(Guid id) => Store.All().Single(r => r.Id == id);
 
     public SeriesRequest Approve(SeriesRequest request) => Ok(Service.Approve(Admin, request.Id, Get(request.Id).Revision, Options));

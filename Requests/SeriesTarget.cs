@@ -51,7 +51,8 @@ public sealed record TargetSeries(int Id, int ProfileId, SeriesType? Type, IRead
 /// <param name="Files">How many of its episodes it has (a file with two counts as two).</param>
 /// <param name="Aired">How many it looks for that have aired, and what it has besides.</param>
 /// <param name="MoreToCome">Whether an episode it looks for is yet to air.</param>
-public sealed record SeasonProgress(int Files, int Aired, bool MoreToCome)
+/// <param name="Total">How many episodes the season has, aired or not, looked for or not; null when it didn't say.</param>
+public sealed record SeasonProgress(int Files, int Aired, bool MoreToCome, int? Total = null)
 {
     /// <summary>Nothing.</summary>
     public static readonly SeasonProgress Nothing = new(0, 0, false);

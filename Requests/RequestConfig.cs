@@ -44,6 +44,9 @@ public sealed record RequestConfig
     /// <summary>Gets what an administrator's own request is approved with.</summary>
     public SendOptions? Defaults { get; init; }
 
+    /// <summary>Gets where the seasons' episode counts that members see come from.</summary>
+    public EpisodeCounts EpisodeCounts { get; init; }
+
     /// <summary>Gets which target this is: another id whenever the address changes.</summary>
     public Guid Target { get; init; }
 
@@ -57,4 +60,23 @@ public sealed record RequestConfig
     /// <summary>Never its keys: a record would otherwise print them wherever it is logged.</summary>
     /// <returns>Its revision.</returns>
     public override string ToString() => $"RequestConfig {Revision}";
+}
+
+/// <summary>Where the seasons' episode counts that members see come from.</summary>
+public enum EpisodeCounts
+{
+    /// <summary>
+    /// Sonarr's, which it has only of a series it has; and only for a series someone's approved request
+    /// put there, so that a count never tells a member what the server has in a library they can't see.
+    /// </summary>
+    Sonarr,
+
+    /// <summary>TMDB's, which may number seasons otherwise than Sonarr does.</summary>
+    Tmdb,
+
+    /// <summary>
+    /// Only where the two agree: Sonarr's and TMDB's count are the same (for a series Sonarr may be asked
+    /// about, as for <see cref="Sonarr"/>), or else TMDB lists the same seasons as Sonarr's lookup.
+    /// </summary>
+    Agree,
 }

@@ -521,7 +521,7 @@ public class RequestReconcileTests
     public async Task WhatWaitedForAGoneOneIsTheAdministratorsAgain()
     {
         var request = Sent();
-        var other = _world.Approve(_world.Make(Rin));
+        var other = _world.Approve(_world.MakeBefore(Rin));
         Assert.Equal(request.Id, other.LinkedTo);
         await Pass();
         _world.Clock.Advance(Reconciler.GoneWait);

@@ -62,16 +62,38 @@ public class RequestConfigTests
     [Fact]
     public void ItIsOffAndEmptyUntilSet()
     {
-        Assert.Equal(new RequestConfigView(0, false, 5, null, false, false, null), _config.Get(Admin).Value);
+        Assert.Equal(new RequestConfigView(0, false, 5, null, false, false, null, "sonarr"), _config.Get(Admin).Value);
         Assert.False(_config.Current().ToSettings().Enabled);
         Assert.Equal(0, _file.Writes);
+    }
+
+    [Fact]
+    public void EpisodeCountsAreSonarrsUntilChosenAndOnlyTheThreeNamesAreTaken()
+    {
+        Complete();
+        Assert.Equal(EpisodeCounts.Sonarr, _config.Current().EpisodeCounts);
+        foreach (var (name, counts) in new[] { ("tmdb", EpisodeCounts.Tmdb), ("agree", EpisodeCounts.Agree), ("sonarr", EpisodeCounts.Sonarr), ("agree", EpisodeCounts.Agree) })
+        {
+            Assert.Equal(name, Save(i => i.EpisodeCounts = name).EpisodeCounts);
+            Assert.Equal(counts, _config.Current().EpisodeCounts);
+        }
+
+        // Left out, it stays as it is; another name is refused, and nothing is saved.
+        Assert.Equal("agree", Save().EpisodeCounts);
+        foreach (var bad in new[] { "", "Sonarr", "both", "tmdb " })
+        {
+            var refused = _config.Save(Admin, Input(i => i.EpisodeCounts = bad));
+            Assert.Equal(["EpisodeCounts"], refused.Problems!.Keys);
+        }
+
+        Assert.Equal(EpisodeCounts.Agree, _config.Current().EpisodeCounts);
     }
 
     [Fact]
     public void WhatIsSavedComesBackButNeverTheKeys()
     {
         var view = Complete();
-        Assert.Equal(new RequestConfigView(1, true, 5, "http://sonarr:8989", true, true, null), view);
+        Assert.Equal(new RequestConfigView(1, true, 5, "http://sonarr:8989", true, true, null, "sonarr"), view);
         Assert.Equal(view, _config.Get(Admin).Value);
         var answered = JsonSerializer.Serialize(view) + JsonSerializer.Serialize(_config.Get(Admin).Value) + JsonSerializer.Serialize(_config.Save(Admin, Input()));
         Assert.DoesNotContain(Key, answered, StringComparison.Ordinal);

@@ -28,6 +28,9 @@ public sealed record RequestError(string Code)
     /// <summary>They have an open request for this series.</summary>
     public static readonly RequestError AlreadyRequested = new("already-requested");
 
+    /// <summary>Some of the seasons were approved for someone else: they are on their way.</summary>
+    public static readonly RequestError SeasonsTaken = new("seasons-taken");
+
     /// <summary>It is in a library they can see.</summary>
     public static readonly RequestError AlreadyAvailable = new("already-available");
 
@@ -175,4 +178,17 @@ public enum SendOutcome
 
     /// <summary>The target it went to isn't the one there is now.</summary>
     TargetChanged,
+}
+
+/// <summary>How far other people's requests have got with a season, as a member may be told.</summary>
+public enum SeasonTaken
+{
+    /// <summary>Nobody else asked for it.</summary>
+    None,
+
+    /// <summary>Someone else asked for it, and waits for a decision (again, if it failed or needs an administrator): asking too is linked to it once approved.</summary>
+    Requested,
+
+    /// <summary>It is on its way for someone else (approved, being sent, sent, or linked): it isn't asked for again.</summary>
+    Approved,
 }

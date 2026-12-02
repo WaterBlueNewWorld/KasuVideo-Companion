@@ -98,8 +98,8 @@ are signed-in users who aren't guests; an API key isn't one, nor an administrato
 | `GET Status` | Members | `{ "Enabled", "Pending", "MaxPending" }`: whether series can be requested, and how many pending requests the caller has and may have. A companion before 0.3.0 answers 404. |
 | `GET Search` | Members, 20 a minute | `?query=` (2–100 characters) `&page=` (1–500) `&language=` (`en`, `en-GB`, `es`, `es-MX`, `ja`, `zh`): `{ "Series": [{ "Id", "Name", "OriginalName", "Year", "Overview", "Poster", "Adult", "Softcore" }], "HasMore" }`. `Id` is TMDB's; `Poster` a path on TMDB's picture server. A page may be shorter than another, or empty, with more to follow. |
 | `GET Trending` | Members, 30 a minute | `?page=&language=`: the same, the series people look at this week. |
-| `GET Titles/{tmdbId:int}` | Members, 30 a minute | `?language=`: `{ "Series", "Requestable", "Seasons", "Rating", "InLibrary", "Mine" }`. `Seasons` are Sonarr's, 0 the specials; `Rating` is the US one; `InLibrary` is the series' item when the caller can see it (it can't be asked for then); `Mine` is the caller's open request for it. |
-| `POST` (no more path) | Members, 10 a minute | `{ "TmdbId", "Seasons" }`: asks. Answers the request, as in `Mine`. |
+| `GET Titles/{tmdbId:int}` | Members, 30 a minute | `?language=`: `{ "Series", "Requestable", "Seasons", "Rating", "InLibrary", "Mine", "SeasonDetails" }`. `Seasons` are Sonarr's, 0 the specials; `Rating` is the US one; `InLibrary` is the series' item when the caller can see it (it can't be asked for then); `Mine` is the caller's open request for it. `SeasonDetails`: each season's `Number`, `Episodes` (counted as `EpisodeCounts` says; null when not known) and `Status`: `none`, `requested` (someone else's waits for a decision) or `approved` (on its way for someone else; it can't be asked for). Never who. |
+| `POST` (no more path) | Members, 10 a minute | `{ "TmdbId", "Seasons" }`: asks. A season on its way for someone else is refused (`seasons-taken`). Answers the request, as in `Mine`. |
 | `GET Mine` | Members, 60 a minute | `?language=` names the series as TMDB does in that language, where it answers within four seconds (else the name the request was made with): `{ "Requests": [{ "Id", "TmdbId", "Title", "Year", "Seasons", "State", "DeclineReason", "CreatedAt", "ChangedAt", "ItemId" }] }`, newest first. `State` is `pending`, `approved`, `downloading`, `partly-available`, `completed`, `declined`, `cancelled` or `gone`. |
 | `DELETE Mine/{id:guid}` | Members, 10 a minute | Takes back a pending request of one's own. |
 | `GET Queue` | Administrators | `?closed=&start=&limit=` (1–100)`&language=` (as in `Mine`): `{ "Total", "Requests" }`, the open ones oldest first or the closed ones newest first. Each has `Id`, `Revision`, `RequesterId`, `RequesterName`, `TmdbId`, `TvdbId`, `Title`, `Year`, `Seasons`, `State`, `Problem`, `Options`, `Attempts`, `LinkedTo`, `DecidedByName`, `DeclineReason`, `CreatedAt`, `ChangedAt`, `InLibrary`, `RequesterSees` and, while it waits for its episodes, `Progress` (`Downloading`, `Files`, `Aired`, `StillAiring`, `NotInLibrary`, `Stale`). |
@@ -107,8 +107,8 @@ are signed-in users who aren't guests; an API key isn't one, nor an administrato
 | `POST Queue/{id:guid}/Decline` | Administrators | `{ "Revision", "Reason" }`; the requester reads the reason (200 characters). |
 | `POST Queue/{id:guid}/Retry` | Administrators | `{ "Revision", "Options" }`: sends a failed one, or one that needs a decision, again; without options, with those it had; options are checked as in `Approve`. |
 | `POST Queue/{id:guid}/Link` | Administrators | `{ "Revision" }`: accepts that the series is, or will be, there by other means. |
-| `GET Settings` | Administrators | `{ "Revision", "Enabled", "MaxPending", "SonarrUrl", "HasSonarrKey", "HasTmdbToken", "Defaults" }`. Never a key. |
-| `POST Settings` | Administrators | `{ "Revision", "Enabled", "MaxPending" (0–50), "SonarrUrl", "SonarrKey", "TmdbToken", "Defaults" }`; an empty key or token keeps the saved one; `400 { "Problems": { name: message } }`. A new address drops the saved key and the defaults. |
+| `GET Settings` | Administrators | `{ "Revision", "Enabled", "MaxPending", "SonarrUrl", "HasSonarrKey", "HasTmdbToken", "Defaults", "EpisodeCounts" }`. Never a key. |
+| `POST Settings` | Administrators | `{ "Revision", "Enabled", "MaxPending" (0–50), "SonarrUrl", "SonarrKey", "TmdbToken", "Defaults", "EpisodeCounts" }`; an empty key or token keeps the saved one; `EpisodeCounts` is `sonarr` (the default), `tmdb` or `agree`, and left out keeps it; `400 { "Problems": { name: message } }`. A new address drops the saved key and the defaults. |
 | `DELETE Settings/Keys/Sonarr`, `DELETE Settings/Keys/Tmdb` | Administrators | Forgets a key, which turns requests off. |
 | `GET Settings/Choices` | Administrators, 20 a minute | The saved Sonarr's `{ "Profiles": [{ "Id", "Name" }], "RootFolders": [{ "Path", "Accessible" }] }`. |
 | `POST Check/Sonarr` | Administrators, 10 a minute with the next | `{ "Url", "Key" }`, both or neither (for the saved ones): `{ "Result" }`: `ok`, `not-set`, `refused`, `not-sonarr` (or older than 4) or `unavailable`. |
@@ -135,7 +135,7 @@ on and off with series requests:
 What is `null` is left out of an answer. A decision names the `Revision` it was made on. Refusals
 answer `{ "Error": code }`: `off`, `no-user`, `guest-not-allowed`, `not-admin` (403); `bad-seasons`,
 `bad-options`, `bad-query`, `bad-page`, `bad-check` (400); `not-found` (404); `already-requested`,
-`already-available`, `already-reported`, `nothing-to-do`, `not-in-sonarr`, `too-many`, `state`, `changed`,
+`seasons-taken`, `already-available`, `already-reported`, `nothing-to-do`, `not-in-sonarr`, `too-many`, `state`, `changed`,
 `requester-gone` (409);
 `not-requestable`, `not-reportable` (422);
 `tmdb-unavailable`, `sonarr-unavailable` (424, whatever they answered: a 401 of theirs would look like
@@ -306,7 +306,16 @@ or certified by TMDB.
    picture server, which so sees members' addresses.
 2. **Asking.** What was found and what there is, is asked again; a browser sends only the TMDB id and
    the numbers of the seasons. One open request for a series each, and `MaxPending` pending ones (5). An
-   administrator's own is approved at once when there are defaults to approve it with.
+   administrator's own is approved at once when there are defaults to approve it with. Seasons on their way
+   for someone else (approved, being sent, sent, or linked to one that is) can't be asked for again; what
+   waits for a decision can, and approving links them.
+   Each season shows its episode count, as an administrator chose in the request settings:
+   - **Sonarr's** (the default). Sonarr counts only a series it has, and is asked only about one someone's
+     request put there, so that a count never tells a member that the server has a series in a library
+     they can't see; any other shows no count.
+   - **TMDB's**, which may number seasons otherwise than Sonarr (often for anime).
+   - **Where they agree**: for a series Sonarr may be asked about, where its count and TMDB's are the same;
+     for any other, TMDB's when it lists the same seasons as Sonarr's lookup (the specials aside).
 3. **Deciding.** An administrator approves with a profile, a root folder and a kind (Sonarr's lookup
    calls everything standard, so anime has to be said), or declines with a reason. Approving one links
    the pending ones for the same seasons to it. Other seasons of a series under way, and a series Sonarr

@@ -13,6 +13,7 @@ namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
 /// <param name="HasSonarrKey">Whether its key is set.</param>
 /// <param name="HasTmdbToken">Whether TMDB's token is set.</param>
 /// <param name="Defaults">What an administrator's own request is approved with.</param>
+/// <param name="EpisodeCounts">Where the seasons' episode counts come from: <c>sonarr</c>, <c>tmdb</c> or <c>agree</c>.</param>
 public sealed record RequestConfigView(
     int Revision,
     bool Enabled,
@@ -20,7 +21,8 @@ public sealed record RequestConfigView(
     string? SonarrUrl,
     bool HasSonarrKey,
     bool HasTmdbToken,
-    SendOptions? Defaults);
+    SendOptions? Defaults,
+    string EpisodeCounts);
 
 /// <summary>What an administrator saves.</summary>
 public sealed class RequestConfigInput
@@ -45,6 +47,9 @@ public sealed class RequestConfigInput
 
     /// <summary>Gets or sets what an administrator's own request is approved with; null for nothing. Ignored with a new address.</summary>
     public SendOptions? Defaults { get; set; }
+
+    /// <summary>Gets or sets where the seasons' episode counts come from: <c>sonarr</c>, <c>tmdb</c> or <c>agree</c>; null keeps it as it is.</summary>
+    public string? EpisodeCounts { get; set; }
 }
 
 /// <summary>How a save of the settings ended.</summary>
@@ -162,6 +167,12 @@ public sealed class RequestConfigService
             problems[nameof(input.Defaults)] = "needs a profile, a root folder and a kind";
         }
 
+        var counts = input.EpisodeCounts is null ? current.EpisodeCounts : CountsOf(input.EpisodeCounts);
+        if (counts is null)
+        {
+            problems[nameof(input.EpisodeCounts)] = "must be sonarr, tmdb or agree";
+        }
+
         var next = new RequestConfig
         {
             Revision = current.Revision + 1,
@@ -171,6 +182,7 @@ public sealed class RequestConfigService
             SonarrKey = url is null ? null : !string.IsNullOrEmpty(input.SonarrKey) ? input.SonarrKey : sameTarget ? current.SonarrKey : null,
             TmdbToken = !string.IsNullOrEmpty(input.TmdbToken) ? input.TmdbToken : current.TmdbToken,
             Defaults = sameTarget ? input.Defaults : null,
+            EpisodeCounts = counts ?? current.EpisodeCounts,
             Target = sameTarget ? current.Target : Guid.NewGuid(),
         };
         if (problems.Count == 0 && next.Enabled && !next.Complete())
@@ -251,7 +263,26 @@ public sealed class RequestConfigService
         config.SonarrUrl,
         config.SonarrKey is not null,
         config.TmdbToken is not null,
-        config.Defaults);
+        config.Defaults,
+        NameOf(config.EpisodeCounts));
+
+    /// <summary>A setting's name, as the routes say it.</summary>
+    /// <param name="counts">The setting.</param>
+    /// <returns>Its name.</returns>
+    public static string NameOf(EpisodeCounts counts) => counts switch
+    {
+        EpisodeCounts.Tmdb => "tmdb",
+        EpisodeCounts.Agree => "agree",
+        _ => "sonarr",
+    };
+
+    private static EpisodeCounts? CountsOf(string name) => name switch
+    {
+        "sonarr" => EpisodeCounts.Sonarr,
+        "tmdb" => EpisodeCounts.Tmdb,
+        "agree" => EpisodeCounts.Agree,
+        _ => null,
+    };
 
     private RequestConfigSaved Change(Guid adminId, Func<RequestConfig, Outcome> change)
     {

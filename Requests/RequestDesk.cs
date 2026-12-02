@@ -10,7 +10,14 @@ namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
 /// <param name="Rating">Its US rating, as TMDB has it.</param>
 /// <param name="InLibrary">The series' item, when the caller can see it in a library: it can't be asked for then.</param>
 /// <param name="Mine">The caller's own open request for it, if they have one.</param>
-public sealed record TitleView(TmdbSeries Series, bool Requestable, IReadOnlyList<int> Seasons, string? Rating, Guid? InLibrary, MyRequest? Mine);
+/// <param name="SeasonDetails">Each of <paramref name="Seasons"/>, with its episode count and how far other people's requests got with it.</param>
+public sealed record TitleView(TmdbSeries Series, bool Requestable, IReadOnlyList<int> Seasons, string? Rating, Guid? InLibrary, MyRequest? Mine, IReadOnlyList<TitleSeason> SeasonDetails);
+
+/// <summary>A season of a title, as a member may be told of it.</summary>
+/// <param name="Number">Its number; 0 is the specials.</param>
+/// <param name="Episodes">How many episodes it has, as the administrator chose to count them; null when that isn't known.</param>
+/// <param name="Status">How far other people's requests got with it: <c>none</c>, <c>requested</c> or <c>approved</c>. Never who.</param>
+public sealed record TitleSeason(int Number, int? Episodes, string Status);
 
 /// <summary>
 /// A request as the one who made it sees it. Where it is, is told in few words: whether the target
@@ -205,7 +212,7 @@ public sealed class RequestDesk
         var own = open is null ? null : Told(open);
         if (SeenBy(callerId, title) is { } seen)
         {
-            return new TitleView(title.Series, false, [], rating, seen.ItemId, own);
+            return new TitleView(title.Series, false, [], rating, seen.ItemId, own, []);
         }
 
         var resolved = await ResolveAsync(title, cancellationToken).ConfigureAwait(false);
@@ -214,13 +221,79 @@ public sealed class RequestDesk
             return resolved.Error!;
         }
 
+        var seasons = resolved.Value?.Seasons.ToArray() ?? [];
+        IReadOnlyDictionary<int, SeasonTaken> taken = new Dictionary<int, SeasonTaken>();
+        if (resolved.Value is { } series)
+        {
+            var others = _requests.Taken(callerId, series.TvdbId);
+            if (others.Value is not { } known)
+            {
+                return others.Error!;
+            }
+
+            taken = known;
+        }
+
+        var counts = resolved.Value is { } asked ? await CountsAsync(title, asked, cancellationToken).ConfigureAwait(false) : new Dictionary<int, int>();
         return new TitleView(
             title.Series,
             resolved.Ok,
-            resolved.Value?.Seasons.ToArray() ?? [],
+            seasons,
             rating,
             null,
-            own);
+            own,
+            seasons.Select(n => new TitleSeason(
+                n,
+                counts.TryGetValue(n, out var count) ? count : null,
+                taken.GetValueOrDefault(n) switch { SeasonTaken.Approved => "approved", SeasonTaken.Requested => "requested", _ => "none" })).ToArray());
+    }
+
+    /// <summary>
+    /// Each season's episode count, as the administrator chose to count them (<see cref="EpisodeCounts"/>).
+    /// Sonarr is asked only about a series someone's approved request put there; when it can't answer, its
+    /// counts are unknown, never a reason for the title not to show.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<int, int>> CountsAsync(TmdbTitle title, ResolvedSeries series, CancellationToken cancellationToken)
+    {
+        var config = _config();
+        var tmdb = title.Episodes ?? new Dictionary<int, int>();
+        if (config.EpisodeCounts == EpisodeCounts.Tmdb)
+        {
+            return tmdb;
+        }
+
+        Dictionary<int, int>? sonarr = null;
+        if (_requests.ApprovedForSomeone(series.TvdbId))
+        {
+            try
+            {
+                var found = await _target.FindAsync(config, series.TvdbId, cancellationToken).ConfigureAwait(false);
+                if (found is { Reply: TargetReply.Ok, Value: { } there })
+                {
+                    sonarr = there.Progress.Where(p => p.Value.Total is not null).ToDictionary(p => p.Key, p => p.Value.Total!.Value);
+                }
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException && !cancellationToken.IsCancellationRequested)
+            {
+                // Unknown, then: a dash, not an error.
+            }
+        }
+
+        if (config.EpisodeCounts == EpisodeCounts.Sonarr)
+        {
+            return sonarr ?? new Dictionary<int, int>();
+        }
+
+        if (sonarr is not null)
+        {
+            return sonarr.Where(p => tmdb.TryGetValue(p.Key, out var other) && other == p.Value).ToDictionary(p => p.Key, p => p.Value);
+        }
+
+        // Not one Sonarr may be asked about: TMDB's, where it lists the same seasons as Sonarr's lookup.
+        var regular = series.Seasons.Where(s => s > 0).Order();
+        return regular.SequenceEqual(tmdb.Keys.Where(s => s > 0).Order())
+            ? tmdb.Where(p => series.Seasons.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value)
+            : new Dictionary<int, int>();
     }
 
     /// <summary>Asks for seasons of a title. What may be found and what there is, is asked again.</summary>

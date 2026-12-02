@@ -242,6 +242,16 @@ public sealed class RequestTmdbTests : IDisposable
         Assert.Equal((false, false), (title.Ratings.Adult, title.Ratings.Softcore));
     }
 
+    [Fact]
+    public async Task ATitlesSeasonsSayHowManyEpisodesTheyHave()
+    {
+        var seasons = ",\"seasons\":[{\"season_number\":0,\"episode_count\":4},{\"season_number\":1,\"episode_count\":28},{\"season_number\":2,\"episode_count\":0},"
+            + "{\"season_number\":3,\"episode_count\":5},{\"season_number\":3,\"episode_count\":6},{\"season_number\":-1,\"episode_count\":2},{\"season_number\":4},{\"season_number\":5,\"episode_count\":\"9\"},7]}";
+        var title = (await Client(_ => FakeServer.Json(TitleOf()[..^1] + seasons)).TitleAsync(5, "en", CancellationToken.None)).Value!;
+        Assert.Equal(new Dictionary<int, int> { [0] = 4, [1] = 28, [2] = 0 }, title.Episodes);
+        Assert.Empty((await Client(_ => FakeServer.Json(TitleOf())).TitleAsync(5, "en", CancellationToken.None)).Value!.Episodes!);
+    }
+
     [Theory]
     [InlineData("{\"tvdb_id\":0}")]
     [InlineData("{\"tvdb_id\":-4}")]

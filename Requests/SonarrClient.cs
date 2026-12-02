@@ -324,7 +324,7 @@ public sealed class SonarrClient : ISeriesTarget, IReportTarget, IDisposable
                 season.TryGetProperty("statistics", out var statistics)
                 && Number(statistics, "episodeFileCount") is >= 0 and var files
                 && Number(statistics, "episodeCount") is >= 0 and var aired
-                    ? new SeasonProgress(files, aired, statistics.TryGetProperty("nextAiring", out var next) && next.ValueKind != JsonValueKind.Null)
+                    ? new SeasonProgress(files, aired, statistics.TryGetProperty("nextAiring", out var next) && next.ValueKind != JsonValueKind.Null, Number(statistics, "totalEpisodeCount") is >= 0 and var total ? total : null)
                     : SeasonProgress.Nothing;
         }
 

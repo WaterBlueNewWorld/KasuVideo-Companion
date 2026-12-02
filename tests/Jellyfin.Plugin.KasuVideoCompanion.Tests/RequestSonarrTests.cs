@@ -176,8 +176,8 @@ public sealed class RequestSonarrTests : IDisposable
             + "{\"seasonNumber\":4,\"monitored\":false,\"statistics\":{\"episodeFileCount\":1}},"
             + "{\"seasonNumber\":5,\"monitored\":false,\"statistics\":null}]}]");
         var progress = answer.Value!.Progress;
-        Assert.Equal(new SeasonProgress(3, 12, false), progress[1]);
-        Assert.Equal(new SeasonProgress(9, 9, true), progress[38]);
+        Assert.Equal(new SeasonProgress(3, 12, false, 12), progress[1]);
+        Assert.Equal(new SeasonProgress(9, 9, true, 15), progress[38]);
         Assert.Equal(new SeasonProgress(1, 1, false), progress[2]);
         Assert.All(new[] { 0, 3, 4, 5 }, s => Assert.Equal(SeasonProgress.Nothing, progress[s]));
     }
@@ -417,6 +417,7 @@ public sealed class RequestDeskTests : IDisposable
     private RequestConfig _config = new() { Target = Guid.NewGuid() };
     private string _ids = "{\"tvdb_id\":100}";
     private string _rating = "TV-MA";
+    private string _seasons = "[]";
     private int _status = 200;
 
     public RequestDeskTests()
@@ -426,7 +427,7 @@ public sealed class RequestDeskTests : IDisposable
         _world.People.People[Mika] = new RequestPerson(false, false, false) { Name = "Mika" };
         _world.People.People[Admin] = new RequestPerson(true, false, false) { Name = "Boss" };
         _server = new FakeServer(h => Slowly(h) ?? FakeServer.Json(
-            $"{{\"id\":5,\"name\":\"{(h.Contains("language=es-ES", StringComparison.Ordinal) ? "Elfo en TMDB" : "Elf on TMDB")}\",\"adult\":false,\"external_ids\":{_ids},\"content_ratings\":{{\"results\":[{{\"iso_3166_1\":\"US\",\"rating\":\"{_rating}\"}}]}}}}",
+            $"{{\"id\":5,\"name\":\"{(h.Contains("language=es-ES", StringComparison.Ordinal) ? "Elfo en TMDB" : "Elf on TMDB")}\",\"adult\":false,\"external_ids\":{_ids},\"content_ratings\":{{\"results\":[{{\"iso_3166_1\":\"US\",\"rating\":\"{_rating}\"}}]}},\"seasons\":{_seasons}}}",
             _status));
         _tmdb = new TmdbClient(FakeServer.Outside(5), () => "a.b.c", _world.Clock, _server.Address);
         Desk = Open();
@@ -475,6 +476,116 @@ public sealed class RequestDeskTests : IDisposable
         Assert.Equal(("Elf on TMDB", true, "TV-MA", null), (title.Series.Name, title.Requestable, title.Rating, title.Mine));
         Assert.Equal([0, 1, 2, 3], title.Seasons);
         Assert.Equal(["lookup 100"], _target.Calls);
+    }
+
+    private static readonly Guid Ami = Guid.Parse("88888888-8888-8888-8888-888888888888");
+
+    private static IEnumerable<(int, int?, string)> Rows(TitleView title) => title.SeasonDetails.Select(s => (s.Number, s.Episodes, s.Status));
+
+    private void TmdbCounts(params (int Season, int Episodes)[] seasons) =>
+        _seasons = "[" + string.Join(',', seasons.Select(s => $"{{\"season_number\":{s.Season},\"episode_count\":{s.Episodes}}}")) + "]";
+
+    private void SonarrHas(params (int Season, int Total)[] seasons) =>
+        _target.Has[100] = new TargetSeries(70, 4, SeriesType.Standard, [1]) { Progress = seasons.ToDictionary(s => s.Season, s => new SeasonProgress(0, 0, false, s.Total)) };
+
+    [Fact]
+    public async Task EachSeasonSaysHowFarOthersGotWithItNeverWho()
+    {
+        _world.People.People[Ami] = new RequestPerson(false, false, false) { Name = "Ami" };
+        Assert.Equal([(0, null, "none"), (1, null, "none"), (2, null, "none"), (3, null, "none")], Rows((await Title(Mika)).Value!));
+        Assert.Null((await Create(Rin, 1, 2)).Error);
+        var approved = _world.Get((await Create(Admin, 2, 3)).Value!.Id);
+        _world.Approve(approved);
+        var title = (await Title(Mika)).Value!;
+        Assert.Equal([(0, null, "none"), (1, null, "requested"), (2, null, "approved"), (3, null, "approved")], Rows(title));
+        var told = System.Text.Json.JsonSerializer.Serialize(title);
+        foreach (var never in new[] { "Rin", "Boss", Rin.ToString(), Admin.ToString(), "Requester" })
+        {
+            Assert.DoesNotContain(never, told, StringComparison.Ordinal);
+        }
+
+        // Their own aren't counted: Rin sees Admin's, and hers as hers.
+        var theirs = (await Title(Rin)).Value!;
+        Assert.Equal([(0, null, "none"), (1, null, "none"), (2, null, "approved"), (3, null, "approved")], Rows(theirs));
+        Assert.NotNull(theirs.Mine);
+
+        // What waits may be asked for too; what is on its way isn't.
+        Assert.Equal(RequestError.SeasonsTaken, (await Create(Ami, 1, 3)).Error);
+        Assert.Equal(RequestError.SeasonsTaken, _world.Service.Create(Ami, RequestWorld.Series(100), [2]).Error);
+        Assert.Null((await Create(Ami, 0, 1)).Error);
+
+        // Taken back, it no longer counts.
+        Desk.Cancel(Rin, (await Title(Rin)).Value!.Mine!.Id);
+        Desk.Cancel(Ami, (await Title(Ami)).Value!.Mine!.Id);
+        Assert.Equal([(0, null, "none"), (1, null, "none"), (2, null, "approved"), (3, null, "approved")], Rows((await Title(Mika)).Value!));
+    }
+
+    [Fact]
+    public async Task EpisodesComeFromSonarrOnlyForASeriesSomeonesApprovedRequestPutThere()
+    {
+        TmdbCounts((0, 3), (1, 12), (2, 10), (3, 8));
+        SonarrHas((0, 4), (1, 12), (2, 11), (3, 8));
+        Assert.Equal([(0, null, "none"), (1, null, "none"), (2, null, "none"), (3, null, "none")], Rows((await Title(Mika)).Value!));
+        Assert.DoesNotContain("find 100", _target.Calls);
+
+        // Pending isn't enough: Sonarr may have it for a library the member can't see.
+        await Create(Rin, 1);
+        Assert.All((await Title(Mika)).Value!.SeasonDetails, s => Assert.Null(s.Episodes));
+        Assert.DoesNotContain("find 100", _target.Calls);
+
+        _world.Approve(_world.Get((await Title(Rin)).Value!.Mine!.Id));
+        Assert.Equal([(0, 4, "none"), (1, 12, "approved"), (2, 11, "none"), (3, 8, "none")], Rows((await Title(Mika)).Value!));
+
+        // Sonarr can't be asked, or its connection breaks: unknown, and the title shows all the same.
+        _target.FindFails = TargetReply.Unavailable;
+        Assert.All((await Title(Mika)).Value!.SeasonDetails, s => Assert.Null(s.Episodes));
+        _target.FindFails = null;
+        _target.Before = what =>
+        {
+            if (what == "find")
+            {
+                throw new HttpRequestException("cut");
+            }
+        };
+        Assert.All((await Title(Mika)).Value!.SeasonDetails, s => Assert.Null(s.Episodes));
+    }
+
+    [Fact]
+    public async Task EpisodesFromTmdbAreTmdbsWhateverSonarrSays()
+    {
+        _config = _config with { EpisodeCounts = EpisodeCounts.Tmdb };
+        TmdbCounts((1, 12), (2, 10), (7, 1), (1, 99));
+        Assert.Equal([(0, null, "none"), (1, null, "none"), (2, 10, "none"), (3, null, "none")], Rows((await Title(Mika)).Value!));
+        Assert.DoesNotContain("find 100", _target.Calls);
+    }
+
+    // TMDB's titles are cached: each case of agreeing is its own test.
+    [Fact]
+    public async Task EpisodesWhereTheyAgreeAreTmdbsWhenItListsTheSameSeasonsAsSonarrsLookup()
+    {
+        _config = _config with { EpisodeCounts = EpisodeCounts.Agree };
+        TmdbCounts((1, 12), (2, 10), (3, 8));
+        Assert.Equal([(0, null, "none"), (1, 12, "none"), (2, 10, "none"), (3, 8, "none")], Rows((await Title(Mika)).Value!));
+    }
+
+    [Fact]
+    public async Task EpisodesWhereTheyAgreeAreNoneWhenTmdbListsOtherSeasons()
+    {
+        _config = _config with { EpisodeCounts = EpisodeCounts.Agree };
+        TmdbCounts((0, 2), (1, 12), (2, 18));
+        Assert.All((await Title(Mika)).Value!.SeasonDetails, s => Assert.Null(s.Episodes));
+    }
+
+    [Fact]
+    public async Task EpisodesWhereTheyAgreeAreShownOnlyThere()
+    {
+        _config = _config with { EpisodeCounts = EpisodeCounts.Agree };
+
+        // In Sonarr through an approved request: where the two counts are the same.
+        TmdbCounts((0, 3), (1, 12), (2, 10), (3, 8));
+        SonarrHas((0, 4), (1, 12), (2, 11), (3, 8));
+        _world.Approve(_world.Get((await Create(Rin, 1)).Value!.Id));
+        Assert.Equal([(0, null, "none"), (1, 12, "approved"), (2, null, "none"), (3, 8, "none")], Rows((await Title(Mika)).Value!));
     }
 
     [Fact]
@@ -739,8 +850,9 @@ public sealed class RequestDeskTests : IDisposable
         var there = _library.Put(100, (1, 1));
         _library.Hide(Mika, there);
         var after = (await Title(Mika)).Value!;
-        Assert.Equal(before with { Seasons = [] }, after with { Seasons = [] });
+        Assert.Equal(before with { Seasons = [], SeasonDetails = [] }, after with { Seasons = [], SeasonDetails = [] });
         Assert.Equal(before.Seasons, after.Seasons);
+        Assert.Equal(before.SeasonDetails, after.SeasonDetails);
         Assert.Equal("pending", (await Create(Mika, 1)).Value!.State);
         Assert.Equal(RequestError.AlreadyAvailable, (await Create(Rin, 1)).Error);
     }

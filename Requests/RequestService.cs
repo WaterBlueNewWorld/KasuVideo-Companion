@@ -101,6 +101,12 @@ public sealed class RequestService
                 return (RequestError.AlreadyRequested, false);
             }
 
+            // What is on its way for someone else isn't asked for again; what waits for a decision may be.
+            if (wanted.Any(s => TakenOf(all, callerId, series.TvdbId).GetValueOrDefault(s) == SeasonTaken.Approved))
+            {
+                return (RequestError.SeasonsTaken, false);
+            }
+
             var options = person.IsAdmin && settings.Defaults?.IsValid() == true ? settings.Defaults : null;
             if (options is null && all.Count(r => r.RequesterId == callerId && r.State == RequestState.Pending) >= settings.MaxPending)
             {
@@ -157,6 +163,48 @@ public sealed class RequestService
         _gate.Member(callerId).Error is { } refusal
             ? refusal
             : new RequestResult<IReadOnlyList<SeriesRequest>>(_store.All().Where(r => r.RequesterId == callerId).Reverse().ToArray(), null));
+
+    /// <summary>How far other people's open requests have got with each season of a series. Never who.</summary>
+    /// <param name="callerId">Who asks; their own requests aren't counted.</param>
+    /// <param name="tvdbId">The series.</param>
+    /// <returns>Each season someone else asked for, and how far it got.</returns>
+    public RequestResult<IReadOnlyDictionary<int, SeasonTaken>> Taken(Guid callerId, int tvdbId) => Guarded<IReadOnlyDictionary<int, SeasonTaken>>(() =>
+        _gate.Member(callerId).Error is { } refusal
+            ? refusal
+            : new RequestResult<IReadOnlyDictionary<int, SeasonTaken>>(TakenOf(_store.All(), callerId, tvdbId), null));
+
+    /// <summary>Whether a series is on its way for anyone (see <see cref="OnItsWay"/>): what Sonarr says of it may be told then.</summary>
+    /// <param name="tvdbId">The series.</param>
+    /// <returns>True when an open request of it was approved.</returns>
+    public bool ApprovedForSomeone(int tvdbId)
+    {
+        var all = _store.All();
+        return all.Any(r => r.TvdbId == tvdbId && OnItsWay(r, all));
+    }
+
+    /// <summary>
+    /// Approved and not over: under way, or linked to one that is (or accepted as it is, its episodes coming by
+    /// other means). One that failed or needs an administrator waits for a decision again, and so does what
+    /// follows it.
+    /// </summary>
+    private static bool OnItsWay(SeriesRequest request, IReadOnlyList<SeriesRequest> all) =>
+        request.IsUnderWay()
+        || (request.State == RequestState.Linked && (request.LinkedTo is not { } to || all.Any(r => r.Id == to && r.IsUnderWay())));
+
+    private static Dictionary<int, SeasonTaken> TakenOf(IReadOnlyList<SeriesRequest> all, Guid callerId, int tvdbId)
+    {
+        var taken = new Dictionary<int, SeasonTaken>();
+        foreach (var request in all.Where(r => r.TvdbId == tvdbId && r.RequesterId != callerId && r.IsOpen()))
+        {
+            var how = OnItsWay(request, all) ? SeasonTaken.Approved : SeasonTaken.Requested;
+            foreach (var season in request.Seasons)
+            {
+                taken[season] = (SeasonTaken)Math.Max((int)taken.GetValueOrDefault(season), (int)how);
+            }
+        }
+
+        return taken;
+    }
 
     /// <summary>Takes back a request of one's own, while it is pending.</summary>
     /// <param name="callerId">Who takes it back.</param>

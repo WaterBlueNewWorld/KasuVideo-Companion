@@ -16,7 +16,10 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
   series to Sonarr with those seasons and nothing else, and has it look for them. Routes under
   `/KasuVideo/Requests`; the `seriesRequests` capability. One's own requests and the queue name
   each series in the reader's language (`?language=`), where TMDB answers in time. An approval or a
-  retry names a quality profile and a root folder Sonarr offers, or is refused.
+  retry names a quality profile and a root folder Sonarr offers, or is refused. A title's seasons
+  say how many episodes each has (Sonarr's count by default; TMDB's, or only where the two agree, as
+  an administrator chooses) and how far other people's requests got with it, never whose; a season
+  on its way for someone else can't be asked for again.
 - **Reports of problems with series**, on and off with series requests: members report missing
   episodes, the quality, the language, the wrong series or something else about a series, a season
   or an episode they can see; the same problem is one report with everyone in it; one open report each per item, whose note they can

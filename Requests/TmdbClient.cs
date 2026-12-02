@@ -53,7 +53,8 @@ public sealed record TmdbPage(IReadOnlyList<TmdbSeries> Series, bool HasMore);
 /// <param name="Series">What lists say of it.</param>
 /// <param name="TvdbId">Its TVDB id, or null.</param>
 /// <param name="Ratings">Who it is for.</param>
-public sealed record TmdbTitle(TmdbSeries Series, int? TvdbId, TitleRatings Ratings);
+/// <param name="Episodes">How many episodes each season has, by TMDB's numbers; 0 is the specials.</param>
+public sealed record TmdbTitle(TmdbSeries Series, int? TvdbId, TitleRatings Ratings, IReadOnlyDictionary<int, int>? Episodes = null);
 
 /// <summary>
 /// TMDB, where series are found (<see href="https://developer.themoviedb.org"/>). Its answers are
@@ -242,7 +243,36 @@ public sealed class TmdbClient : IDisposable
         }
 
         var tvdb = json.TryGetProperty("external_ids", out var ids) ? Number(ids, "tvdb_id") : null;
-        return new TmdbTitle(series, tvdb > 0 ? tvdb : null, new TitleRatings(series.Adult, series.Softcore, ratings));
+        return new TmdbTitle(series, tvdb > 0 ? tvdb : null, new TitleRatings(series.Adult, series.Softcore, ratings), Episodes(json));
+    }
+
+    /// <summary>Each season's episode count; a season listed twice, or without numbers, isn't counted.</summary>
+    private static Dictionary<int, int> Episodes(JsonElement json)
+    {
+        var counts = new Dictionary<int, int>();
+        if (!json.TryGetProperty("seasons", out var seasons) || seasons.ValueKind != JsonValueKind.Array)
+        {
+            return counts;
+        }
+
+        var twice = new HashSet<int>();
+        foreach (var season in seasons.EnumerateArray().Take(RequestService.MaxSeasons))
+        {
+            if (season.ValueKind == JsonValueKind.Object && Number(season, "season_number") is >= 0 and var number && Number(season, "episode_count") is >= 0 and var count)
+            {
+                if (!counts.TryAdd(number, count))
+                {
+                    twice.Add(number);
+                }
+            }
+        }
+
+        foreach (var number in twice)
+        {
+            counts.Remove(number);
+        }
+
+        return counts;
     }
 
     private static Dictionary<string, string>? Ratings(JsonElement json)

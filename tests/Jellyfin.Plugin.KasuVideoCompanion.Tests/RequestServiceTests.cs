@@ -635,9 +635,51 @@ public class RequestServiceTests
     public void ApprovingTheSameSeasonsOfOneUnderWayLinksToIt(RequestState state)
     {
         var first = _world.Reach(state);
-        var later = _world.Approve(_world.Make(Rin, 100, 1));
+        Assert.Equal(RequestError.SeasonsTaken, Service.Create(Rin, RequestWorld.Series(100), [1]).Error);
+        var later = _world.Approve(_world.MakeBefore(Rin, 100, 1));
         Assert.Equal((RequestState.Linked, first.Id), (later.State, later.LinkedTo));
         Assert.Equal(first, _world.Get(first.Id));
+    }
+
+    [Theory]
+    [InlineData(RequestState.Pending, "requested")]
+    [InlineData(RequestState.Approved, "approved")]
+    [InlineData(RequestState.Sending, "approved")]
+    [InlineData(RequestState.Sent, "approved")]
+    [InlineData(RequestState.Declined, null)]
+    [InlineData(RequestState.Cancelled, null)]
+    public void SeasonsOnTheirWayForSomeoneElseArentAskedForAgain(RequestState state, string? taken)
+    {
+        _world.Reach(state);
+        var told = Service.Taken(Rin, 100).Value!;
+        Assert.Equal(taken, told.TryGetValue(1, out var how) ? how.ToString().ToLowerInvariant() : null);
+        Assert.Empty(Service.Taken(Mika, 100).Value!);
+        Assert.Empty(Service.Taken(Rin, 200).Value!);
+        Assert.Equal(taken == "approved" ? RequestError.SeasonsTaken : null, Service.Create(Rin, RequestWorld.Series(100), [1, 2]).Error);
+        Assert.Equal(taken == "approved", Service.ApprovedForSomeone(100));
+    }
+
+    [Fact]
+    public void WhatIsOnItsWayOutweighsWhatWaitsWhateverCameFirst()
+    {
+        _world.Reach(RequestState.Approved);
+        _world.MakeBefore(Admin, 100, 1, 2);
+        var told = Service.Taken(Rin, 100).Value!;
+        Assert.Equal((SeasonTaken.Approved, SeasonTaken.Requested), (told[1], told[2]));
+    }
+
+    [Fact]
+    public void OneThatFailedOrNeedsAnAdministratorWaitsForADecisionAgain()
+    {
+        var first = _world.Make(Mika);
+        _world.Approve(first);
+        Service.FinishSend(first.Id, _world.Claim(first.Id).AttemptId!.Value, SendOutcome.Refused);
+        Assert.Equal(RequestState.Failed, _world.Get(first.Id).State);
+        Assert.Equal(SeasonTaken.Requested, Service.Taken(Rin, 100).Value![1]);
+        Assert.False(Service.ApprovedForSomeone(100));
+        Assert.Null(Service.Create(Rin, RequestWorld.Series(100), [1]).Error);
+        Assert.Equal(RequestError.NoUser, Service.Taken(Nobody, 100).Error);
+        Assert.Equal(RequestError.Guest, Service.Taken(Guest, 100).Error);
     }
 
     [Theory]
@@ -683,7 +725,7 @@ public class RequestServiceTests
     public void WhatWaitedForAGoneOneIsPendingAgain()
     {
         var first = _world.Reach(RequestState.Sent);
-        var second = _world.Approve(_world.Make(Rin));
+        var second = _world.Approve(_world.MakeBefore(Rin));
         Service.MarkGone(first.Id);
         Assert.Equal((RequestState.Pending, null), (_world.Get(second.Id).State, _world.Get(second.Id).LinkedTo));
     }
@@ -692,7 +734,7 @@ public class RequestServiceTests
     public void WhatWaitedForACompletedOneStillWaitsForItsOwnEpisodes()
     {
         var first = _world.Reach(RequestState.Sent);
-        var second = _world.Approve(_world.Make(Rin));
+        var second = _world.Approve(_world.MakeBefore(Rin));
         Service.Complete(first.Id);
         Assert.Equal(second, _world.Get(second.Id));
         Assert.Equal(RequestState.Completed, Service.Complete(second.Id)!.State);
