@@ -91,29 +91,28 @@ public sealed class ReportServiceTests
     }
 
     [Fact]
-    public void FiveOpenEachCountingThoseTheyreCountedIn()
+    public void NoLimitOnOpenReportsAndTheStatusCountsThoseTheyreCountedIn()
     {
-        var items = Enumerable.Range(0, 6).Select(_ => Guid.NewGuid()).ToArray();
+        var items = Enumerable.Range(0, 30).Select(_ => Guid.NewGuid()).ToArray();
         foreach (var item in items)
         {
             _library.Items[item] = new ReportedItem(item, ReportScope.Episode, SeriesId, "Elf", 100, 5, 1, 1, null, null);
         }
 
-        foreach (var item in items.Take(4))
+        foreach (var item in items.Skip(1))
         {
             Made(Mika, item);
         }
 
-        Made(Rin, items[4]);
-        Made(Mika, items[4]);
-        Assert.Equal(RequestError.TooMany, _reports.Report(Mika, items[5], ReportKind.Quality, null).Error);
-        Assert.Equal(new ReportStatus(true, 5, 5), _reports.Status(Mika).Value);
+        Made(Rin, items[0]);
+        Made(Mika, items[0]);
+        Assert.Equal(new ReportStatus(true, 30), _reports.Status(Mika).Value);
+        Assert.Equal(new ReportStatus(true, 1), _reports.Status(Rin).Value);
 
-        // A closed one leaves room.
+        // A closed one isn't counted.
         var one = _reports.Queue(Admin).Value![0];
         Assert.Null(_reports.Resolve(Admin, one.Id, one.Revision, null).Error);
-        Assert.Equal(new ReportStatus(true, 4, 5), _reports.Status(Mika).Value);
-        Assert.Null(_reports.Report(Mika, items[5], ReportKind.Quality, null).Error);
+        Assert.Equal(new ReportStatus(true, 29), _reports.Status(Mika).Value);
     }
 
     [Fact]
@@ -135,7 +134,7 @@ public sealed class ReportServiceTests
     {
         _world.Settings = _world.Settings with { Enabled = false };
         Assert.Equal(RequestError.Off, _reports.Report(Mika, EpisodeId, ReportKind.Quality, null).Error);
-        Assert.Equal(new ReportStatus(false, 0, 5), _reports.Status(Mika).Value);
+        Assert.Equal(new ReportStatus(false, 0), _reports.Status(Mika).Value);
     }
 
     [Fact]

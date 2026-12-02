@@ -6,16 +6,13 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
 
 /// <summary>
-/// Reports of problems with series in the library, and their rules: who may report what, how many
-/// each may have open, the same problem counted once, and administrators' decisions on a revision
-/// they saw. What an item is comes from the library, never from a browser. Reports are on and off
+/// Reports of problems with series in the library, and their rules: who may report what, the same
+/// problem counted once, and administrators' decisions on a revision they saw. There is no limit on
+/// how many open reports a member is in (the owner's decision); the routes limit how often. What an item is comes from the library, never from a browser. Reports are on and off
 /// with series requests.
 /// </summary>
 public sealed class ReportService
 {
-    /// <summary>How many open reports each member may be part of.</summary>
-    public const int MaxOpenEach = 5;
-
     /// <summary>The longest note a member may add.</summary>
     public const int MaxNote = 500;
 
@@ -100,11 +97,6 @@ public sealed class ReportService
                 return (RequestError.AlreadyReported, false);
             }
 
-            if (all.Count(r => r.IsOpen() && r.Reporters.Any(p => p.UserId == callerId)) >= MaxOpenEach)
-            {
-                return (RequestError.TooMany, false);
-            }
-
             var me = new Reporter(callerId, now, said);
             if (same is not null)
             {
@@ -148,7 +140,7 @@ public sealed class ReportService
         }
 
         var on = _settings().Enabled;
-        return new ReportStatus(on, on ? _store.All().Count(r => r.IsOpen() && r.Reporters.Any(p => p.UserId == callerId)) : 0, MaxOpenEach);
+        return new ReportStatus(on, on ? _store.All().Count(r => r.IsOpen() && r.Reporters.Any(p => p.UserId == callerId)) : 0);
     });
 
     /// <summary>Takes the caller out of an open report; one nobody is in any more is withdrawn.</summary>
@@ -315,5 +307,4 @@ public sealed class ReportService
 /// <summary>What <c>GET /KasuVideo/Requests/Reports/Status</c> answers.</summary>
 /// <param name="Enabled">Whether reports can be made.</param>
 /// <param name="Open">How many open reports the caller is part of.</param>
-/// <param name="MaxOpen">How many they may be part of.</param>
-public sealed record ReportStatus(bool Enabled, int Open, int MaxOpen);
+public sealed record ReportStatus(bool Enabled, int Open);

@@ -119,7 +119,7 @@ on and off with series requests:
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET Status` | Members, 60 a minute | `{ "Enabled", "Open", "MaxOpen" }`: whether reports can be made, how many open ones the caller is in, and how many they may be (5). |
+| `GET Status` | Members, 60 a minute | `{ "Enabled", "Open" }`: whether reports can be made, and how many open ones the caller is in. There is no limit on how many. |
 | `POST` (no more path) | Members, 10 a minute | `{ "ItemId", "Kind", "Note" }`: a series, season or episode they can see; `Kind` is `missing` (not of an episode), `quality`, `language`, `wrong-series` or `other`; `Note` 500 characters. The same problem with the same item, open, counts them in instead. Answers it as in `Mine`. |
 | `GET Mine` | Members, 60 a minute | `{ "Reports": [{ "Id", "Kind", "Item", "Note", "Others", "State", "Answer", "WorkedOn", "CreatedAt", "ChangedAt" }] }`, newest first. `Item` is what it is about (`Scope`: `Series`, `Season` or `Episode`, the series' name and ids, the numbers); `Others` how many others reported it; `State` `open`, `resolved`, `dismissed` or `withdrawn`; never who else, nor who decided. |
 | `DELETE Mine/{id:guid}` | Members, 10 a minute | Takes them out of an open report; one nobody is in any more is withdrawn. |
@@ -336,7 +336,8 @@ Members report a problem with a series, a season or an episode they can see: epi
 quality, the language, the wrong series, or something else, with a note. What the item is, the
 companion reads from the library itself; parental control holds, and what a member can't see answers
 as if it didn't exist. The same problem with the same item is one report, with everyone who reported
-it; each member may be in five open ones. Guests never report.
+it. There is no limit on how many open reports a member is in; reporting is limited to ten a minute.
+Guests never report.
 
 An administrator reads what Sonarr has of it, found by the series' TVDB id: for a series every season,
 for a season or an episode that one, with what is missing and, for an episode, its file. The fixes
