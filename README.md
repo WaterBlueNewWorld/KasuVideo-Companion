@@ -117,7 +117,8 @@ are signed-in users who aren't guests; an API key isn't one, nor an administrato
 What is `null` is left out of an answer. A decision names the `Revision` it was made on. Refusals
 answer `{ "Error": code }`: `off`, `no-user`, `guest-not-allowed`, `not-admin` (403); `bad-seasons`,
 `bad-options`, `bad-query`, `bad-page`, `bad-check` (400); `not-found` (404); `already-requested`,
-`already-available`, `too-many`, `state`, `changed`, `requester-gone` (409); `not-requestable` (422);
+`already-available`, `already-reported`, `too-many`, `state`, `changed`, `requester-gone` (409);
+`not-requestable`, `not-reportable` (422);
 `tmdb-unavailable`, `sonarr-unavailable` (424, whatever they answered: a 401 of theirs would look like
 the end of the caller's own session); `too-many-requests` (429, with `Retry-After`);
 `store-unavailable` (503).

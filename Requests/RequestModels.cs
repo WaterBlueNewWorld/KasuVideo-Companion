@@ -34,6 +34,12 @@ public sealed record RequestError(string Code)
     /// <summary>They have as many pending requests as they may.</summary>
     public static readonly RequestError TooMany = new("too-many");
 
+    /// <summary>The caller has reported this problem with this item already, and it is open.</summary>
+    public static readonly RequestError AlreadyReported = new("already-reported");
+
+    /// <summary>That problem can't be reported of that item (missing episodes of one episode).</summary>
+    public static readonly RequestError NotReportable = new("not-reportable");
+
     /// <summary>No such request, or not theirs (the answer never says which).</summary>
     public static readonly RequestError NotFound = new("not-found");
 

@@ -31,6 +31,11 @@ public sealed class FakeLibrary : IRequestLibrary
 
     public bool CanSee(Guid userId, Guid itemId) => !Hidden.Contains((userId, itemId));
 
+    /// <summary>Gets what each item is, for reports.</summary>
+    public Dictionary<Guid, ReportedItem> Items { get; } = [];
+
+    public ReportedItem? Describe(Guid itemId) => Items.GetValueOrDefault(itemId);
+
     /// <summary>Puts episodes of seasons of a series there, in a library of its own.</summary>
     public LibrarySeries Put(int tvdbId, params (int Season, int Count)[] seasons)
     {
@@ -583,6 +588,49 @@ public class RequestReconcileTests
         await Pass();
         await Pass();
         Assert.Equal([rins.Id], _world.Store.All().Select(r => r.Id));
+    }
+
+    [Fact]
+    public async Task ReportsAreKeptTidyByTheSamePass()
+    {
+        var file = new FakeRequestFile();
+        var item = Guid.NewGuid();
+        _library.Items[item] = new ReportedItem(item, ReportScope.Episode, Guid.NewGuid(), "Elf", 100, 5, 1, 1, null, null);
+        var reports = new ReportService(new ReportStore(file, _world.Clock), new RequestGate(_world.People), _library, () => _world.Settings, _world.Clock, NullLogger<ReportService>.Instance);
+        var reconciler = new Reconciler(_world.Service, new RequestGate(_world.People), () => _config, _target, _library, _world.Clock, NullLogger<Reconciler>.Instance, reports);
+        var other = Guid.NewGuid();
+        _library.Items[other] = _library.Items[item] with { ItemId = other };
+        var closed = reports.Report(Rin, other, ReportKind.Quality, null).Value!;
+        reports.Dismiss(Admin, closed.Id, closed.Revision, null);
+        reports.Report(Mika, item, ReportKind.Quality, null);
+
+        // Mika has no request, only a report: deleted, and forgotten after the wait.
+        _world.People.People.Remove(Mika);
+        await reconciler.PassAsync(CancellationToken.None);
+        Assert.Equal(2, reports.Queue(Admin).Value!.Count);
+        _world.Clock.Advance(Reconciler.GoneWait);
+        await reconciler.PassAsync(CancellationToken.None);
+        Assert.Equal([closed.Id], reports.Queue(Admin).Value!.Select(r => r.Id));
+
+        // Closed ones go after ninety days.
+        _world.Clock.Advance(RequestService.ClosedKept);
+        await reconciler.PassAsync(CancellationToken.None);
+        Assert.Empty(reports.Queue(Admin).Value!);
+    }
+
+    [Fact]
+    public async Task ReportsThatCantBeReadDontHoldUpTheRequests()
+    {
+        var file = new FakeRequestFile { Text = "{ not json" };
+        var reports = new ReportService(new ReportStore(file, _world.Clock), new RequestGate(_world.People), _library, () => _world.Settings, _world.Clock, NullLogger<ReportService>.Instance);
+        var reconciler = new Reconciler(_world.Service, new RequestGate(_world.People), () => _config, _target, _library, _world.Clock, NullLogger<Reconciler>.Instance, reports);
+        var pending = _world.Make(Mika, 200);
+        _world.People.People.Remove(Mika);
+        await reconciler.PassAsync(CancellationToken.None);
+        _world.Clock.Advance(Reconciler.GoneWait);
+        await reconciler.PassAsync(CancellationToken.None);
+        Assert.DoesNotContain(_world.Store.All(), r => r.Id == pending.Id);
+        Assert.Equal("{ not json", file.Text);
     }
 
     [Fact]

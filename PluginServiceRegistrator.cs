@@ -144,8 +144,16 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             services.GetRequiredService<ISeriesTarget>(),
             services.GetRequiredService<IRequestLibrary>(),
             TimeProvider.System,
-            services.GetRequiredService<ILogger<Reconciler>>()));
+            services.GetRequiredService<ILogger<Reconciler>>(),
+            services.GetRequiredService<ReportService>()));
         serviceCollection.AddHostedService<ReconcileService>();
+        serviceCollection.AddSingleton<ReportService>(services => new ReportService(
+            new ReportStore(new RequestFile(Path.Combine(Plugin.Instance!.DataFolderPath, ReportStore.FileName)), TimeProvider.System),
+            services.GetRequiredService<RequestGate>(),
+            services.GetRequiredService<IRequestLibrary>(),
+            () => services.GetRequiredService<RequestConfigService>().Current().ToSettings(),
+            TimeProvider.System,
+            services.GetRequiredService<ILogger<ReportService>>()));
         serviceCollection.AddSingleton<SendWorker>(services => new SendWorker(
             services.GetRequiredService<RequestService>(),
             services.GetRequiredService<RequestConfigService>().Current,

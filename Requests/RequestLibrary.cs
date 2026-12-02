@@ -27,6 +27,14 @@ public interface IRequestLibrary
     /// <param name="itemId">The item.</param>
     /// <returns>True when they may.</returns>
     bool CanSee(Guid userId, Guid itemId);
+
+    /// <summary>
+    /// What an item is, for a report about it: a series, one of its seasons or one of its episodes,
+    /// with its series' ids; null for anything else, or nothing.
+    /// </summary>
+    /// <param name="itemId">The item.</param>
+    /// <returns>What it is, or null.</returns>
+    ReportedItem? Describe(Guid itemId);
 }
 
 /// <summary>What one user can see of a series in the libraries.</summary>

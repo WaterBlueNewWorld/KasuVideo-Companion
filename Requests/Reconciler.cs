@@ -39,6 +39,7 @@ public sealed class Reconciler
     private readonly IRequestLibrary _library;
     private readonly TimeProvider _clock;
     private readonly ILogger<Reconciler> _logger;
+    private readonly ReportService? _reports;
     private readonly ConcurrentDictionary<Guid, RequestProgress> _progress = new();
     private readonly Dictionary<Guid, DateTimeOffset> _doneSince = [];
     private readonly Dictionary<Guid, DateTimeOffset> _goneSince = [];
@@ -59,7 +60,8 @@ public sealed class Reconciler
         ISeriesTarget target,
         IRequestLibrary library,
         TimeProvider clock,
-        ILogger<Reconciler> logger)
+        ILogger<Reconciler> logger,
+        ReportService? reports = null)
     {
         _requests = requests;
         _gate = gate;
@@ -68,6 +70,7 @@ public sealed class Reconciler
         _library = library;
         _clock = clock;
         _logger = logger;
+        _reports = reports;
     }
 
     /// <summary>How far a request is, as of the last look.</summary>
@@ -83,6 +86,7 @@ public sealed class Reconciler
     {
         ForgetDeletedUsers();
         _requests.Prune();
+        TidyReports();
         var waiting = _requests.Waiting();
         ForgetOthers(waiting);
         var config = _config();
@@ -119,7 +123,7 @@ public sealed class Reconciler
     /// </summary>
     private void ForgetDeletedUsers()
     {
-        var missing = _requests.Requesters().Where(u => !_gate.Exists(u)).ToHashSet();
+        var missing = _requests.Requesters().Concat(ReportersOrNone()).Where(u => !_gate.Exists(u)).ToHashSet();
         foreach (var back in _missingSince.Keys.Where(u => !missing.Contains(u)).ToArray())
         {
             _missingSince.Remove(back);
@@ -128,6 +132,35 @@ public sealed class Reconciler
         foreach (var user in missing.Where(u => _clock.GetUtcNow() - Since(_missingSince, u) >= GoneWait))
         {
             _requests.Forget(user);
+            Reports(r => r.Forget(user));
+        }
+    }
+
+    /// <summary>Closed reports kept long enough go.</summary>
+    private void TidyReports() => Reports(r => r.Prune());
+
+    private IEnumerable<Guid> ReportersOrNone()
+    {
+        IReadOnlyCollection<Guid> reporters = [];
+        Reports(r => reporters = r.Reporters());
+        return reporters;
+    }
+
+    /// <summary>Reports that can't be read or saved don't hold up the requests.</summary>
+    private void Reports(Action<ReportService> act)
+    {
+        if (_reports is null)
+        {
+            return;
+        }
+
+        try
+        {
+            act(_reports);
+        }
+        catch (RequestStoreException e)
+        {
+            _logger.LogError(e, "Series reports are unavailable");
         }
     }
 

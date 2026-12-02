@@ -20,6 +20,7 @@ public sealed class JellyfinRequestLibrary : IRequestLibrary
 {
     private const string Tvdb = "Tvdb";
     private const string Tmdb = "Tmdb";
+    private const int MaxName = 300;
 
     private readonly ILibraryManager _libraries;
 
@@ -69,6 +70,32 @@ public sealed class JellyfinRequestLibrary : IRequestLibrary
     /// <inheritdoc />
     public bool CanSee(Guid userId, Guid itemId) =>
         userId != Guid.Empty && itemId != Guid.Empty && _libraries.GetItemById<BaseItem>(itemId, userId) is not null;
+
+    /// <inheritdoc/>
+    public ReportedItem? Describe(Guid itemId) =>
+        itemId == Guid.Empty ? null : _libraries.GetItemById(itemId) switch
+        {
+            Series series => Of(series, ReportScope.Series, series, null, null, null, null),
+            Season { IndexNumber: { } number } season when season.Series is { } series => Of(season, ReportScope.Season, series, number, null, null, null),
+            Episode { IsVirtualItem: false, ParentIndexNumber: { } number } episode when episode.Series is { } series =>
+                Of(episode, ReportScope.Episode, series, number, episode.IndexNumber, episode.IndexNumberEnd, episode.Name),
+            _ => null,
+        };
+
+    private static ReportedItem Of(BaseItem item, ReportScope scope, Series series, int? season, int? episode, int? end, string? name) => new(
+        item.Id,
+        scope,
+        series.Id,
+        PlainText.Line(series.Name, MaxName) ?? string.Empty,
+        IdOf(series, Tvdb),
+        IdOf(series, Tmdb),
+        season,
+        episode,
+        end is { } last && episode is { } first && last > first ? last : null,
+        PlainText.Line(name, MaxName));
+
+    private static int IdOf(BaseItem item, string provider) =>
+        item.ProviderIds.TryGetValue(provider, out var raw) && int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 ? id : 0;
 
     private Dictionary<int, LibrarySeason> Seasons(Guid seriesId) => _libraries
         .GetItemList(new InternalItemsQuery
