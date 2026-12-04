@@ -6,7 +6,7 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
 
 ## [Unreleased]
 
-## [0.3.0] - unreleased
+## [0.3.0] - 2026-12-03
 
 ### Added
 - **Playback settings for everyone**, which KasuVideo applies on this server: how often it measures
