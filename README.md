@@ -46,7 +46,7 @@ All under the server's base URL (for example `/jellyfin`, if the server has that
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, and from 0.3.0 `seriesRequests`. |
+| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, and from 0.3.0 `seriesRequests` and `playbackSettings`. From 0.3.0 it also has `Playback`: `{ "SpeedTest", "HeavyH264", "PictureInPicture" }` ([Playback for everyone](#playback-for-everyone)). |
 | `GET /KasuVideo/Companion/Manifests` | Any signed-in user | `{ "Manifests": [{ "PluginId", "PluginName", "PluginVersion", "Page", "Manifest" }] }`: the manifest of every **active** plugin, read from the plugin's own resources. A page that isn't JSON is left out and logged (without its content). |
 | `GET /KasuVideo/Companion/Implementations` | Administrators (`RequiresElevation`) | `{ "Plugins": [{ "Id", "Name", "Version", "Status", "Interfaces": [{ "Interface", "Name", "Types" }], "Routes" }] }`: for every plugin, the Jellyfin interfaces its public types implement and the API routes its controllers add. |
 
@@ -70,8 +70,9 @@ From 0.2.0, the settings and guest passes:
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /KasuVideo/Companion/Settings` | Administrators | Every setting ([Settings](#settings)), with `Bounds`: the range each number may take. |
-| `POST /KasuVideo/Companion/Settings` | Administrators | Saves every setting at once; `400 { "Problems": { name: message } }` when one is out of range. Turning guest passes off ends every pass. |
+| `GET /KasuVideo/Companion/Settings` | Administrators | Every setting ([Settings](#settings)), with `Bounds`: the range each number may take, and (from 0.3.0) `Choices`: what each playback setting may be. |
+| `POST /KasuVideo/Companion/Settings` | Administrators | Saves every setting at once; `400 { "Problems": { name: message } }` when one is out of range. Turning guest passes off ends every pass. A playback setting left out keeps its value. |
+| `POST /KasuVideo/Companion/Settings/Playback` | Administrators | From 0.3.0: changes only the playback settings given (`{ "SpeedTest", "HeavyH264", "PictureInPicture" }`, each optional) and answers them as saved; `400 { "Problems": … }` for a value that isn't one of its choices. |
 | `GET /KasuVideo/Companion/RoomSettings` | Any signed-in user | `{ "MaxMembers", "MaxGuests" }`: how many people and guests a Watch together room takes. KasuVideo's rooms Worker reads it with the joining user's own header. |
 | `GET /KasuVideo/Companion/NoticeKey` | Anyone | `{ "Key" }`: the public key the companion's notices to the rooms server are signed with (base64 DER, ECDSA P-256), which the rooms Worker reads without a token ([Notices to the rooms server](#notices-to-the-rooms-server)). Only the public half. |
 | `POST /KasuVideo/Companion/RoomsServer/Check` | Administrators | `{ "Url" }` (or nothing, for the saved address): sends the rooms server a signed test notice and answers `{ "Result" }`: `ok`, `not-set`, `unreachable` or `refused`; `400 { "Problems" }` for an address that can't be one. |
@@ -161,6 +162,22 @@ Kept by Jellyfin in the plugin's settings file, changed from KasuVideo's page fo
 | `RoomMaxMembers` | 16 | 2–50 | The most people a Watch together room takes, its owner included. |
 | `RoomMaxGuests` | 4 | 0–49 | The most guests a room takes at once; at least one place is left for the owner. |
 | `RoomsServerUrl` | none | | The rooms server's address (`https://example.org/rooms`), told the moment a guest's pass ends ([Notices to the rooms server](#notices-to-the-rooms-server)): an `http` or `https` address, without a query, fragment or user name. A save that leaves it out (a KasuVideo from before it) keeps it; empty clears it. |
+| `SpeedTest` | `standard` | see below | How often KasuVideo measures the connection while nothing plays ([Playback for everyone](#playback-for-everyone)). |
+| `HeavyH264` | `cautious` | see below | Which machines KasuVideo offers 10-bit and 4:2:2 H.264. |
+| `PictureInPicture` | `everyone` | see below | Who KasuVideo offers picture in picture. |
+
+### Playback for everyone
+
+From 0.3.0. KasuVideo applies these for everyone who uses it on this server, and reads them from
+`Info` (any signed-in user; KasuVideo leaves guests on its defaults). Administrators change them
+from KasuVideo's page for the companion or its command palette. Without the companion KasuVideo
+uses the same defaults.
+
+| Setting | Choices |
+| --- | --- |
+| `SpeedTest` | `standard` (about every nine minutes), `halfHour`, `hour`, `once` (after signing in), `off` |
+| `HeavyH264` | `automatic` (machines with room for it twice over), `cautious` (four times over), `generous` (those that should just manage), `always` (every browser that says it plays it), `off` |
+| `PictureInPicture` | `everyone` (everyone but guests), `notTogether` (the same, never in Watch together), `off` |
 
 ## Guest passes
 
@@ -447,7 +464,7 @@ out). CI runs it on every push to `main`.
 | `Api/SettingsController.cs` | Settings, RoomSettings and the rooms server's check. |
 | `Api/GuestsController.cs` | Guest passes' routes. |
 | `Api/RequestsController.cs`, `Api/RequestAdminController.cs` | Series requests' routes, for members and for administrators. |
-| `Configuration/` | The settings (`PluginConfiguration`) and their ranges (`SettingsBounds`). |
+| `Configuration/` | The settings (`PluginConfiguration`), their ranges (`SettingsBounds`) and the playback settings' choices (`PlaybackChoices`). |
 | `Guests/` | Guest passes: the rules (`GuestPassService`), the store, codes, names, the guest policy, the provider that refuses passwords, Jellyfin's side (`JellyfinGuestAccounts`), the two scheduled tasks (`GuestPassCleanupTask`, `LeftoverGuestAccountsTask`), the visitors' rate limit, the guard (`GuestGuard`, `GuestAccessRules`, `GroupTracker`, `GroupRecorder`, `GuestStalls`), the end of every pass when the server stops (`GuestPassesOnStop`), and the notices to the rooms server (`EndNotices`, signed with `NoticeKey`). |
 | `Requests/` | Series requests: the rules (`RequestService`, `RequestGate`, `ParentalRules`), what is saved (`SavedState`, `RequestStore`, `RequestConfigService`), TMDB (`TmdbClient`, `RequestCatalogue`) and Sonarr (`SonarrClient`) behind one careful HTTP client (`OutsideJson`), sending (`SendWorker`, `SendService`), arriving (`Reconciler`, `ReconcileService`, `JellyfinRequestLibrary`) and what is told to whom (`RequestDesk`). |
 | `tests/` | The tests ([Testing](#testing)). |

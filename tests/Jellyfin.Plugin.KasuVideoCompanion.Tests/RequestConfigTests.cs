@@ -488,7 +488,7 @@ public class RequestConfigTests
 
     [Fact]
     public void ItIsAnnouncedWithWhatWasThereBefore() =>
-        Assert.Equal(["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests"], CompanionController.Capabilities);
+        Assert.Equal(["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests", "playbackSettings"], CompanionController.Capabilities);
 
     [Theory]
     [MemberData(nameof(Routes))]

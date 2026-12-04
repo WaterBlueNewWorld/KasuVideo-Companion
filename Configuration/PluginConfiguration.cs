@@ -55,4 +55,22 @@ public class PluginConfiguration : BasePluginConfiguration
     /// sent, and a room lets a guest go when their ticket runs out (ten minutes at most).
     /// </summary>
     public string RoomsServerUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets how often KasuVideo measures the connection while nothing plays, for everyone
+    /// (one of <see cref="PlaybackChoices.SpeedTest"/>).
+    /// </summary>
+    public string SpeedTest { get; set; } = PlaybackChoices.SpeedTestDefault;
+
+    /// <summary>
+    /// Gets or sets which machines KasuVideo offers 10-bit and 4:2:2 H.264, for everyone (one of
+    /// <see cref="PlaybackChoices.HeavyH264"/>).
+    /// </summary>
+    public string HeavyH264 { get; set; } = PlaybackChoices.HeavyH264Default;
+
+    /// <summary>
+    /// Gets or sets who KasuVideo offers picture in picture (one of
+    /// <see cref="PlaybackChoices.PictureInPicture"/>); guests never.
+    /// </summary>
+    public string PictureInPicture { get; set; } = PlaybackChoices.PictureInPictureDefault;
 }

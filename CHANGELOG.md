@@ -9,6 +9,12 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
 ## [0.3.0] - unreleased
 
 ### Added
+- **Playback settings for everyone**, which KasuVideo applies on this server: how often it measures
+  the connection while nothing plays, which machines are offered 10-bit and 4:2:2 H.264, and who is
+  offered picture in picture (everyone but guests, never in Watch together, or nobody). Any
+  signed-in user reads them in `Info` (`Playback`); administrators change them with the other
+  settings or alone (`POST /KasuVideo/Companion/Settings/Playback`). The `playbackSettings`
+  capability.
 - **Series requests**, off until an administrator sets them up (Sonarr's address and key, TMDB's
   read token). Members search TMDB or look at what is trending, pick seasons as the server's Sonarr
   numbers them, and ask; five pending requests each, unless an administrator says otherwise. An

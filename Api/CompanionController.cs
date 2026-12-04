@@ -4,6 +4,7 @@
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
+using Jellyfin.Plugin.KasuVideoCompanion.Configuration;
 using Jellyfin.Plugin.KasuVideoCompanion.Guests;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Model.Plugins;
@@ -56,12 +57,16 @@ public class CompanionController : ControllerBase
     /// <summary>
     /// What this companion can do besides the manifests, by name, so KasuVideo offers only what
     /// the installed version has: its settings and room settings, guest passes, notices to the rooms
-    /// server when a pass ends (its address among the settings), and series requests.
+    /// server when a pass ends (its address among the settings), series requests, and the playback
+    /// settings for everyone.
     /// </summary>
-    public static readonly IReadOnlyList<string> Capabilities = ["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests"];
+    public static readonly IReadOnlyList<string> Capabilities = ["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests", "playbackSettings"];
 
-    /// <summary>The companion's version and contract, so KasuVideo knows it is there.</summary>
-    /// <returns>Its name, version, the contract it speaks, where its source is, and what it can do.</returns>
+    /// <summary>
+    /// The companion's version and contract, so KasuVideo knows it is there, and the playback
+    /// settings an administrator set for everyone (README.md, "Playback for everyone").
+    /// </summary>
+    /// <returns>Its name, version, the contract it speaks, where its source is, what it can do, and the playback settings.</returns>
     [HttpGet("Info")]
     [Authorize]
     public ActionResult<CompanionInfo> Info() =>
@@ -70,7 +75,8 @@ public class CompanionController : ControllerBase
             typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "0.0.0.0",
             Contract,
             SourceUrl,
-            Capabilities);
+            Capabilities,
+            PlaybackSettings.Of(Plugin.Instance!.Configuration));
 
     /// <summary>
     /// The public key the companion's notices to the rooms server are signed with, for anyone:
@@ -336,7 +342,8 @@ public class CompanionController : ControllerBase
 /// <param name="Contract">The manifest contract it speaks.</param>
 /// <param name="Source">Where its source code is (<see cref="CompanionController.SourceUrl"/>).</param>
 /// <param name="Capabilities">What it can do (<see cref="CompanionController.Capabilities"/>); missing before 0.2.0.</param>
-public record CompanionInfo(string Name, string Version, int Contract, string Source, IReadOnlyList<string> Capabilities);
+/// <param name="Playback">The playback settings for everyone; missing before 0.3.0.</param>
+public record CompanionInfo(string Name, string Version, int Contract, string Source, IReadOnlyList<string> Capabilities, PlaybackSettings Playback);
 
 /// <summary>What <c>GET /KasuVideo/Companion/NoticeKey</c> answers.</summary>
 /// <param name="Key">The public key, base64 DER (SubjectPublicKeyInfo, ECDSA P-256).</param>

@@ -74,6 +74,32 @@ public class SettingsController : ControllerBase
     }
 
     /// <summary>
+    /// For administrators: changes the playback settings KasuVideo applies for everyone, and only
+    /// them (README.md, "Playback for everyone"); one left out keeps its value. Refused with
+    /// <c>400 {"Problems": {name: message}}</c> for a value that isn't one of its choices.
+    /// </summary>
+    /// <param name="input">The choices to change.</param>
+    /// <returns>The playback settings as saved.</returns>
+    [HttpPost("Settings/Playback")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public ActionResult<PlaybackSettings> SavePlayback([FromBody] PlaybackInput input)
+    {
+        var plugin = Plugin.Instance!;
+        var next = input.ApplyTo(plugin.Configuration);
+        var problems = SettingsBounds.Problems(next)
+            .Where(p => PlaybackChoices.All.ContainsKey(p.Key))
+            .ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+        if (problems.Count > 0)
+        {
+            return BadRequest(new { Problems = problems });
+        }
+
+        plugin.UpdateConfiguration(next);
+        _logger.LogInformation("KasuVideo Companion playback settings saved");
+        return PlaybackSettings.Of(plugin.Configuration);
+    }
+
+    /// <summary>
     /// For any signed-in user: how many people and guests a Watch together room takes. The rooms
     /// Worker asks it (with the joining user's own header) instead of its own MAX_MEMBERS.
     /// </summary>
@@ -127,7 +153,11 @@ public sealed record RoomsServerCheck(string Result);
 /// <param name="RoomMaxMembers">The most people a room takes.</param>
 /// <param name="RoomMaxGuests">The most guests a room takes.</param>
 /// <param name="RoomsServerUrl">Where the companion says a guest's pass ended; empty for nowhere.</param>
+/// <param name="SpeedTest">How often KasuVideo measures the connection while nothing plays.</param>
+/// <param name="HeavyH264">Which machines are offered 10-bit and 4:2:2 H.264.</param>
+/// <param name="PictureInPicture">Who is offered picture in picture.</param>
 /// <param name="Bounds">The range each number may take.</param>
+/// <param name="Choices">The choices of each playback setting.</param>
 public sealed record CompanionSettings(
     bool GuestPassesEnabled,
     Guid[] InviterIds,
@@ -142,7 +172,11 @@ public sealed record CompanionSettings(
     int RoomMaxMembers,
     int RoomMaxGuests,
     string RoomsServerUrl,
-    Dictionary<string, Bound> Bounds)
+    string SpeedTest,
+    string HeavyH264,
+    string PictureInPicture,
+    Dictionary<string, Bound> Bounds,
+    Dictionary<string, IReadOnlyList<string>> Choices)
 {
     /// <summary>The answer for <paramref name="c"/>.</summary>
     /// <param name="c">The settings.</param>
@@ -161,7 +195,11 @@ public sealed record CompanionSettings(
         c.RoomMaxMembers,
         c.RoomMaxGuests,
         c.RoomsServerUrl,
-        SettingsBounds.Numbers.ToDictionary(p => p.Key, p => new Bound(p.Value.Min, p.Value.Max), StringComparer.Ordinal));
+        c.SpeedTest,
+        c.HeavyH264,
+        c.PictureInPicture,
+        SettingsBounds.Numbers.ToDictionary(p => p.Key, p => new Bound(p.Value.Min, p.Value.Max), StringComparer.Ordinal),
+        PlaybackChoices.All.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal));
 }
 
 /// <summary>A number setting's range.</summary>
@@ -214,6 +252,15 @@ public sealed class SettingsInput
     /// </summary>
     public string? RoomsServerUrl { get; set; }
 
+    /// <summary>Gets or sets the speed test's choice; null (a KasuVideo that doesn't know it) keeps the saved one.</summary>
+    public string? SpeedTest { get; set; }
+
+    /// <summary>Gets or sets heavy H.264's choice; null keeps the saved one.</summary>
+    public string? HeavyH264 { get; set; }
+
+    /// <summary>Gets or sets picture in picture's choice; null keeps the saved one.</summary>
+    public string? PictureInPicture { get; set; }
+
     /// <summary>The settings to save.</summary>
     /// <param name="current">The settings saved now, for what this leaves out.</param>
     /// <returns>A new configuration with these values.</returns>
@@ -232,5 +279,8 @@ public sealed class SettingsInput
         RoomMaxMembers = RoomMaxMembers,
         RoomMaxGuests = RoomMaxGuests,
         RoomsServerUrl = (RoomsServerUrl ?? current.RoomsServerUrl).Trim(),
+        SpeedTest = SpeedTest ?? current.SpeedTest,
+        HeavyH264 = HeavyH264 ?? current.HeavyH264,
+        PictureInPicture = PictureInPicture ?? current.PictureInPicture,
     };
 }

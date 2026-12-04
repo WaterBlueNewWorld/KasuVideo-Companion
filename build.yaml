@@ -40,3 +40,5 @@ changelog: >
   in the library, to each member only what they can see. Parental control holds for
   what can be found and asked for. Sonarr's key and TMDB's token never leave the
   server. A KasuVideo without series requests works with it as before.
+  Also: playback settings KasuVideo applies for everyone on the server (the idle
+  speed test, 10-bit H.264, picture in picture), set by administrators from KasuVideo.

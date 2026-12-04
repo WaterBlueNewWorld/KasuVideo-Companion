@@ -51,7 +51,8 @@ public static class SettingsBounds
     /// <summary>
     /// What's wrong with <paramref name="settings"/>, by setting name (empty when nothing is): a
     /// number out of its range, the longest pass shorter than the shortest, more guests than a
-    /// room has places for besides its owner, or an inviter or library listed twice.
+    /// room has places for besides its owner, an inviter or library listed twice, or a playback
+    /// setting that isn't one of its choices.
     /// </summary>
     /// <param name="settings">The settings to check.</param>
     /// <returns>A message for each setting that's wrong.</returns>
@@ -92,6 +93,15 @@ public static class SettingsBounds
         if (!ValidRoomsServerUrl(settings.RoomsServerUrl))
         {
             problems[nameof(PluginConfiguration.RoomsServerUrl)] = "must be an http or https address";
+        }
+
+        foreach (var (name, choices) in PlaybackChoices.All)
+        {
+            var value = (string?)typeof(PluginConfiguration).GetProperty(name)!.GetValue(settings);
+            if (value is null || !choices.Contains(value, StringComparer.Ordinal))
+            {
+                problems[name] = "must be one of " + string.Join(", ", choices);
+            }
         }
 
         return problems;
