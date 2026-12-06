@@ -4,7 +4,7 @@
 namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
 
 /// <summary>
-/// The settings of series requests, with their keys, in one file of their own
+/// The settings of series requests and subtitle requests, with their keys, in one file of their own
 /// (<c>series-requests-settings.json</c>). Not in the plugin's configuration: Jellyfin hands that
 /// to every administrator and API key, and takes it back changed, so someone could read the keys
 /// or point the target's address (and with it the key) somewhere else.
@@ -50,12 +50,35 @@ public sealed record RequestConfig
     /// <summary>Gets which target this is: another id whenever the address changes.</summary>
     public Guid Target { get; init; }
 
+    /// <summary>Gets Bazarr's address, without a slash at its end: where subtitle requests are searched for.</summary>
+    public string? BazarrUrl { get; init; }
+
+    /// <summary>Gets Bazarr's API key. It can change that Bazarr's settings, and goes nowhere but its address.</summary>
+    public string? BazarrKey { get; init; }
+
+    /// <summary>Gets a value indicating whether subtitles can be requested (once Bazarr and Sonarr are set).</summary>
+    public bool SubtitlesEnabled { get; init; }
+
+    /// <summary>Gets how many subtitle requests one person may have waiting for an administrator.</summary>
+    public int MaxPendingSubtitles { get; init; } = SubtitleSettings.DefaultMaxPending;
+
     /// <summary>Gets a value indicating whether everything needed is set.</summary>
     public bool Complete() => SonarrUrl is not null && SonarrKey is not null && TmdbToken is not null;
 
     /// <summary>The settings the rules read.</summary>
     /// <returns>The settings; off while something needed isn't set.</returns>
     public RequestSettings ToSettings() => new(Enabled && Complete(), MaxPending, Defaults, Target);
+
+    /// <summary>
+    /// Gets a value indicating whether everything subtitle requests need is set: Bazarr's address and
+    /// key, and Sonarr's (Bazarr knows series and episodes by Sonarr's ids). TMDB isn't needed.
+    /// </summary>
+    /// <returns>True when it is.</returns>
+    public bool SubtitlesComplete() => BazarrUrl is not null && BazarrKey is not null && SonarrUrl is not null && SonarrKey is not null;
+
+    /// <summary>The settings the rules of subtitle requests read.</summary>
+    /// <returns>The settings; off while something needed isn't set.</returns>
+    public SubtitleSettings ToSubtitleSettings() => new(SubtitlesEnabled && SubtitlesComplete(), MaxPendingSubtitles);
 
     /// <summary>Never its keys: a record would otherwise print them wherever it is logged.</summary>
     /// <returns>Its revision.</returns>

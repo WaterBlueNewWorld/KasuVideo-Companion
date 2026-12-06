@@ -439,6 +439,7 @@ public class RequestConfigTests
         { "RequestAdmin", "POST Queue/{id:guid}/Retry" }, { "RequestAdmin", "POST Queue/{id:guid}/Link" }, { "RequestAdmin", "GET Settings" },
         { "RequestAdmin", "POST Settings" }, { "RequestAdmin", "DELETE Settings/Keys/Sonarr" }, { "RequestAdmin", "DELETE Settings/Keys/Tmdb" },
         { "RequestAdmin", "GET Settings/Choices" }, { "RequestAdmin", "POST Check/Tmdb" }, { "RequestAdmin", "POST Check/Sonarr" },
+        { "RequestAdmin", "DELETE Settings/Keys/Bazarr" }, { "RequestAdmin", "POST Check/Bazarr" },
         { "Reports", "GET Status" }, { "Reports", "POST " }, { "Reports", "GET Mine" }, { "Reports", "DELETE Mine/{id:guid}" },
         { "Reports", "GET Queue" }, { "Reports", "GET Queue/{id:guid}/Facts" }, { "Reports", "POST Queue/{id:guid}/Search" }, { "Reports", "PUT Mine/{id:guid}" },
         { "Reports", "POST Queue/{id:guid}/AddSeason" }, { "Reports", "POST Queue/{id:guid}/Replace" },
@@ -512,7 +513,7 @@ public class RequestConfigTests
     public void TheReadmeNamesEveryFieldOfTheAnswers()
     {
         var readme = Readme();
-        foreach (var type in new[] { typeof(RequestStatus), typeof(TmdbPage), typeof(TmdbSeries), typeof(TitleView), typeof(MyRequest), typeof(QueuePage), typeof(QueuedRequest), typeof(RequestProgress), typeof(RequestConfigView), typeof(RequestConfigInput), typeof(SendOptions), typeof(TargetChoices), typeof(TargetProfile), typeof(TargetFolder), typeof(DecisionInput), typeof(RequestInput) })
+        foreach (var type in new[] { typeof(RequestStatus), typeof(TmdbPage), typeof(TmdbSeries), typeof(TitleView), typeof(MyRequest), typeof(QueuePage), typeof(QueuedRequest), typeof(RequestProgress), typeof(RequestConfigView), typeof(RequestConfigInput), typeof(SendOptions), typeof(TargetChoices), typeof(TargetProfile), typeof(TargetFolder), typeof(DecisionInput), typeof(RequestInput), typeof(BazarrCheckInput) })
         {
             foreach (var name in type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(p => p.Name))
             {

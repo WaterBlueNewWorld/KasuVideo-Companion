@@ -69,6 +69,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddHostedService<GuestPassesOnStop>();
 
         RegisterRequests(serviceCollection);
+        RegisterSubtitles(serviceCollection);
     }
 
     /// <summary>
@@ -183,5 +184,16 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
                 services.GetRequiredService<IRatingScale>(),
                 () => config.Current().ToSettings());
         });
+    }
+
+    /// <summary>
+    /// Subtitle requests: Bazarr behind the same careful client as Sonarr. Off until an administrator
+    /// sets Bazarr up and turns them on.
+    /// </summary>
+    private static void RegisterSubtitles(IServiceCollection serviceCollection)
+    {
+        serviceCollection.AddSingleton<ISubtitleSource>(_ => new BazarrClient(
+            new OutsideJson(TimeSpan.FromSeconds(8)),
+            new OutsideJson(BazarrClient.SearchTimeout, freshConnections: true)));
     }
 }

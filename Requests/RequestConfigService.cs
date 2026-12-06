@@ -5,7 +5,11 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
 
-/// <summary>The settings as an administrator sees them: never a key, only whether there is one.</summary>
+/// <summary>
+/// The settings as an administrator sees them: never a key, only whether there is one. Those of
+/// subtitle requests are properties beside the positional ones, so that what was there before keeps
+/// its shape; unset, they say what applies while nothing is.
+/// </summary>
 /// <param name="Revision">The revision, to save with.</param>
 /// <param name="Enabled">Whether series can be requested.</param>
 /// <param name="MaxPending">How many pending requests one person may have.</param>
@@ -22,7 +26,20 @@ public sealed record RequestConfigView(
     bool HasSonarrKey,
     bool HasTmdbToken,
     SendOptions? Defaults,
-    string EpisodeCounts);
+    string EpisodeCounts)
+{
+    /// <summary>Gets Bazarr's address; empty when none is set.</summary>
+    public string BazarrUrl { get; init; } = string.Empty;
+
+    /// <summary>Gets a value indicating whether Bazarr's key is set (it is never given back).</summary>
+    public bool HasBazarrKey { get; init; }
+
+    /// <summary>Gets a value indicating whether subtitles can be requested, as the administrator set it.</summary>
+    public bool SubtitlesEnabled { get; init; }
+
+    /// <summary>Gets how many subtitle requests one person may have waiting.</summary>
+    public int MaxPendingSubtitles { get; init; } = SubtitleSettings.DefaultMaxPending;
+}
 
 /// <summary>What an administrator saves.</summary>
 public sealed class RequestConfigInput
@@ -50,6 +67,21 @@ public sealed class RequestConfigInput
 
     /// <summary>Gets or sets where the seasons' episode counts come from: <c>sonarr</c>, <c>tmdb</c> or <c>agree</c>; null keeps it as it is.</summary>
     public string? EpisodeCounts { get; set; }
+
+    /// <summary>
+    /// Gets or sets Bazarr's address: null (a KasuVideo from before subtitle requests) keeps it and its
+    /// key, empty clears both.
+    /// </summary>
+    public string? BazarrUrl { get; set; }
+
+    /// <summary>Gets or sets Bazarr's key; null or empty keeps the saved one (which another address never gets).</summary>
+    public string? BazarrKey { get; set; }
+
+    /// <summary>Gets or sets whether subtitles can be requested; null keeps it as it is.</summary>
+    public bool? SubtitlesEnabled { get; set; }
+
+    /// <summary>Gets or sets how many subtitle requests one person may have waiting (1 to 50); null keeps it as it is.</summary>
+    public int? MaxPendingSubtitles { get; set; }
 }
 
 /// <summary>How a save of the settings ended.</summary>
@@ -66,9 +98,12 @@ public enum RequestKey
 
     /// <summary>TMDB's.</summary>
     Tmdb,
+
+    /// <summary>Bazarr's.</summary>
+    Bazarr,
 }
 
-/// <summary>Reads and changes the settings of series requests, for administrators who are users (never an API key).</summary>
+/// <summary>Reads and changes the settings of series and subtitle requests, for administrators who are users (never an API key).</summary>
 public sealed class RequestConfigService
 {
     private const int MaxUrl = 512;
@@ -91,7 +126,10 @@ public sealed class RequestConfigService
             && config.Defaults?.IsValid() != false
             && (config.SonarrUrl is null || Address(config.SonarrUrl) == config.SonarrUrl)
             && (config.SonarrKey is null || ValidKey(config.SonarrKey))
-            && (config.TmdbToken is null || ValidToken(config.TmdbToken)));
+            && (config.TmdbToken is null || ValidToken(config.TmdbToken))
+            && config.MaxPendingSubtitles is >= SubtitleSettings.FewestPending and <= RequestConfig.MostPending
+            && (config.BazarrUrl is null || Address(config.BazarrUrl) == config.BazarrUrl)
+            && (config.BazarrKey is null || ValidKey(config.BazarrKey)));
         _gate = gate;
         _logger = logger;
     }
@@ -127,7 +165,9 @@ public sealed class RequestConfigService
 
     /// <summary>
     /// Saves the settings. A new address for Sonarr never gets the saved key (it can do anything, so
-    /// it would be handed to whoever answers there) nor the old one's defaults.
+    /// it would be handed to whoever answers there) nor the old one's defaults; a new address for
+    /// Bazarr never gets Bazarr's saved key either. What subtitle requests add and a save leaves out
+    /// (a KasuVideo from before them) stays as it is.
     /// </summary>
     /// <param name="adminId">Who saves.</param>
     /// <param name="input">The settings.</param>
@@ -173,6 +213,24 @@ public sealed class RequestConfigService
             problems[nameof(input.EpisodeCounts)] = "must be sonarr, tmdb or agree";
         }
 
+        var bazarr = input.BazarrUrl is null ? current.BazarrUrl : string.IsNullOrWhiteSpace(input.BazarrUrl) ? null : Address(input.BazarrUrl);
+        if (bazarr is null && !string.IsNullOrWhiteSpace(input.BazarrUrl))
+        {
+            problems[nameof(input.BazarrUrl)] = "must be an http or https address";
+        }
+
+        if (!string.IsNullOrEmpty(input.BazarrKey) && !ValidKey(input.BazarrKey))
+        {
+            problems[nameof(input.BazarrKey)] = "isn't a key";
+        }
+
+        var maxSubtitles = input.MaxPendingSubtitles ?? current.MaxPendingSubtitles;
+        if (maxSubtitles is < SubtitleSettings.FewestPending or > RequestConfig.MostPending)
+        {
+            problems[nameof(input.MaxPendingSubtitles)] = $"must be from {SubtitleSettings.FewestPending} to {RequestConfig.MostPending}";
+        }
+
+        var sameBazarr = bazarr == current.BazarrUrl;
         var next = new RequestConfig
         {
             Revision = current.Revision + 1,
@@ -184,25 +242,49 @@ public sealed class RequestConfigService
             Defaults = sameTarget ? input.Defaults : null,
             EpisodeCounts = counts ?? current.EpisodeCounts,
             Target = sameTarget ? current.Target : Guid.NewGuid(),
+            BazarrUrl = bazarr,
+            BazarrKey = bazarr is null ? null : !string.IsNullOrEmpty(input.BazarrKey) ? input.BazarrKey : sameBazarr ? current.BazarrKey : null,
+            SubtitlesEnabled = input.SubtitlesEnabled ?? current.SubtitlesEnabled,
+            MaxPendingSubtitles = maxSubtitles,
         };
         if (problems.Count == 0 && next.Enabled && !next.Complete())
         {
             problems[nameof(input.Enabled)] = "needs Sonarr's address and key, and TMDB's token";
         }
 
+        // Turned on by this save without what it needs: refused. Left on by a save that took what it
+        // needs away (a KasuVideo from before subtitle requests changing Sonarr, say): off, so what is
+        // saved says what applies.
+        if (next.SubtitlesEnabled && !next.SubtitlesComplete())
+        {
+            if (input.SubtitlesEnabled != true)
+            {
+                next = next with { SubtitlesEnabled = false };
+            }
+            else if (problems.Count == 0)
+            {
+                problems[nameof(input.SubtitlesEnabled)] = "needs Bazarr's address and key, and Sonarr's";
+            }
+        }
+
         return problems.Count > 0 ? new RequestConfigSaved(null, null, problems) : next;
     });
 
-    /// <summary>Forgets a key, which turns requests off.</summary>
+    /// <summary>
+    /// Forgets a key, which turns off what needs it: Sonarr's, both kinds of requests; TMDB's, series
+    /// requests; Bazarr's, subtitle requests only.
+    /// </summary>
     /// <param name="adminId">Who asks.</param>
     /// <param name="key">Which key.</param>
     /// <returns>The settings as saved, or why not.</returns>
     public RequestConfigSaved Forget(Guid adminId, RequestKey key) => Change(adminId, current => current with
     {
         Revision = current.Revision + 1,
-        Enabled = false,
+        Enabled = key == RequestKey.Bazarr && current.Enabled,
         SonarrKey = key == RequestKey.Sonarr ? null : current.SonarrKey,
         TmdbToken = key == RequestKey.Tmdb ? null : current.TmdbToken,
+        BazarrKey = key == RequestKey.Bazarr ? null : current.BazarrKey,
+        SubtitlesEnabled = key == RequestKey.Tmdb && current.SubtitlesEnabled,
     });
 
     /// <summary>Whether <paramref name="token"/> looks like a TMDB read token (three parts of base64url): it goes in a header.</summary>
@@ -222,12 +304,27 @@ public sealed class RequestConfigService
     /// <param name="saved">The settings.</param>
     /// <param name="which">The address and key; null when none are saved.</param>
     /// <returns>False when only one was given, or one that can't be one.</returns>
-    public static bool WhatToCheck(string? url, string? key, RequestConfig saved, out (string Url, string Key)? which)
+    public static bool WhatToCheck(string? url, string? key, RequestConfig saved, out (string Url, string Key)? which) =>
+        WhatToCheck(url, key, saved.SonarrUrl, saved.SonarrKey, out which);
+
+    /// <summary>
+    /// Which address and key a check of Bazarr is about, as <see cref="WhatToCheck(string?, string?, RequestConfig, out ValueTuple{string, string}?)"/>
+    /// says for Sonarr: both given, or both saved, never one of each.
+    /// </summary>
+    /// <param name="url">The address given, if one was.</param>
+    /// <param name="key">The key given, if one was.</param>
+    /// <param name="saved">The settings.</param>
+    /// <param name="which">The address and key; null when none are saved.</param>
+    /// <returns>False when only one was given, or one that can't be one.</returns>
+    public static bool WhatToCheckOfBazarr(string? url, string? key, RequestConfig saved, out (string Url, string Key)? which) =>
+        WhatToCheck(url, key, saved.BazarrUrl, saved.BazarrKey, out which);
+
+    private static bool WhatToCheck(string? url, string? key, string? savedUrl, string? savedKey, out (string Url, string Key)? which)
     {
         which = null;
         if (string.IsNullOrEmpty(url) && string.IsNullOrEmpty(key))
         {
-            which = saved is { SonarrUrl: { } savedUrl, SonarrKey: { } savedKey } ? (savedUrl, savedKey) : null;
+            which = savedUrl is not null && savedKey is not null ? (savedUrl, savedKey) : null;
             return true;
         }
 
@@ -244,8 +341,8 @@ public sealed class RequestConfigService
 
     /// <summary>
     /// <paramref name="raw"/> as the address to keep, or null if it isn't one: http or https,
-    /// without a query, fragment or user info. Any host may be named, as Sonarr is usually on the
-    /// server's own network: only an administrator sets it.
+    /// without a query, fragment or user info. Any host may be named, as Sonarr and Bazarr are usually
+    /// on the server's own network: only an administrator sets it.
     /// </summary>
     private static string? Address(string raw) =>
         raw.Length <= MaxUrl
@@ -264,7 +361,13 @@ public sealed class RequestConfigService
         config.SonarrKey is not null,
         config.TmdbToken is not null,
         config.Defaults,
-        NameOf(config.EpisodeCounts));
+        NameOf(config.EpisodeCounts))
+    {
+        BazarrUrl = config.BazarrUrl ?? string.Empty,
+        HasBazarrKey = config.BazarrKey is not null,
+        SubtitlesEnabled = config.SubtitlesEnabled,
+        MaxPendingSubtitles = config.MaxPendingSubtitles,
+    };
 
     /// <summary>A setting's name, as the routes say it.</summary>
     /// <param name="counts">The setting.</param>

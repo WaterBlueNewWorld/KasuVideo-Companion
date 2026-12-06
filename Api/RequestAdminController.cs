@@ -9,7 +9,10 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Jellyfin.Plugin.KasuVideoCompanion.Api;
 
-/// <summary>Series requests, for administrators who are users (never an API key): deciding on requests, and the settings.</summary>
+/// <summary>
+/// Series requests, for administrators who are users (never an API key): deciding on requests, and the
+/// settings, those of subtitle requests (Bazarr) included.
+/// </summary>
 [ApiController]
 [Route("KasuVideo/Requests")]
 public class RequestAdminController : RequestControllerBase
@@ -19,6 +22,7 @@ public class RequestAdminController : RequestControllerBase
     private readonly RequestConfigService _config;
     private readonly TmdbClient _tmdb;
     private readonly ISeriesTarget _target;
+    private readonly ISubtitleSource _bazarr;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="requests">The requests.</param>
@@ -26,6 +30,7 @@ public class RequestAdminController : RequestControllerBase
     /// <param name="config">The settings.</param>
     /// <param name="tmdb">TMDB (for the check).</param>
     /// <param name="target">Sonarr (for the check).</param>
+    /// <param name="bazarr">Bazarr (for the check).</param>
     /// <param name="gate">Who may do what.</param>
     /// <param name="limiter">How often.</param>
     /// <param name="auth">Who is asking.</param>
@@ -35,6 +40,7 @@ public class RequestAdminController : RequestControllerBase
         RequestConfigService config,
         TmdbClient tmdb,
         ISeriesTarget target,
+        ISubtitleSource bazarr,
         RequestGate gate,
         UserLimiter limiter,
         IAuthorizationContext auth)
@@ -45,6 +51,7 @@ public class RequestAdminController : RequestControllerBase
         _config = config;
         _tmdb = tmdb;
         _target = target;
+        _bazarr = bazarr;
     }
 
     /// <summary>The requests: the open ones oldest first, or the closed ones newest first.</summary>
@@ -108,7 +115,7 @@ public class RequestAdminController : RequestControllerBase
     public async Task<ActionResult<RequestConfigView>> Save([FromBody] RequestConfigInput input) =>
         Saved(_config.Save(await CallerAsync().ConfigureAwait(false), input));
 
-    /// <summary>Forgets Sonarr's key, which turns requests off.</summary>
+    /// <summary>Forgets Sonarr's key, which turns series and subtitle requests off.</summary>
     /// <returns>The settings as saved.</returns>
     [HttpDelete("Settings/Keys/Sonarr")]
     [Authorize(Policy = Policies.RequiresElevation)]
@@ -121,6 +128,13 @@ public class RequestAdminController : RequestControllerBase
     [Authorize(Policy = Policies.RequiresElevation)]
     public async Task<ActionResult<RequestConfigView>> ForgetTmdbToken() =>
         Saved(_config.Forget(await CallerAsync().ConfigureAwait(false), RequestKey.Tmdb));
+
+    /// <summary>Forgets Bazarr's key, which turns subtitle requests off (series requests stay as they are).</summary>
+    /// <returns>The settings as saved.</returns>
+    [HttpDelete("Settings/Keys/Bazarr")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public async Task<ActionResult<RequestConfigView>> ForgetBazarrKey() =>
+        Saved(_config.Forget(await CallerAsync().ConfigureAwait(false), RequestKey.Bazarr));
 
     /// <summary>The saved Sonarr's profiles and root folders.</summary>
     /// <returns>The choices, or why not.</returns>
@@ -222,6 +236,48 @@ public class RequestAdminController : RequestControllerBase
         });
     }
 
+    /// <summary>
+    /// Whether an address and key are those of a Bazarr that takes them: both given, or both saved. An
+    /// address given without a key never gets the saved one.
+    /// </summary>
+    /// <param name="input">The address and key to check, or nothing.</param>
+    /// <returns><c>{"Result": "ok" | "not-set" | "refused" | "not-bazarr" | "unavailable"}</c>.</returns>
+    [HttpPost("Check/Bazarr")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public async Task<ActionResult<RequestCheck>> CheckBazarr([FromBody] BazarrCheckInput? input)
+    {
+        if (AdminWait(await CallerAsync().ConfigureAwait(false), "check", 10) is { } refusal)
+        {
+            return refusal;
+        }
+
+        (string Url, string Key)? which;
+        try
+        {
+            if (!RequestConfigService.WhatToCheckOfBazarr(input?.Url, input?.Key, _config.Current(), out which))
+            {
+                return Refuse(RequestError.BadCheck);
+            }
+        }
+        catch (RequestStoreException)
+        {
+            return Refuse(RequestError.StoreUnavailable);
+        }
+
+        if (which is not { } bazarr)
+        {
+            return new RequestCheck("not-set");
+        }
+
+        return new RequestCheck(await _bazarr.CheckAsync(bazarr.Url, bazarr.Key, HttpContext.RequestAborted).ConfigureAwait(false) switch
+        {
+            TargetReply.Ok => "ok",
+            TargetReply.Refused => "refused",
+            TargetReply.NotOne => "not-bazarr",
+            _ => "unavailable",
+        });
+    }
+
     private ActionResult<RequestConfigView> Saved(RequestConfigSaved saved) =>
         saved.View is { } view ? view
         : saved.Error is { } error ? Refuse(error)
@@ -254,6 +310,16 @@ public sealed class TmdbCheckInput
 
 /// <summary>What <c>POST /KasuVideo/Requests/Check/Sonarr</c> takes.</summary>
 public sealed class SonarrCheckInput
+{
+    /// <summary>Gets or sets the address to check; none, like the key, for the saved ones.</summary>
+    public string? Url { get; set; }
+
+    /// <summary>Gets or sets the key to check.</summary>
+    public string? Key { get; set; }
+}
+
+/// <summary>What <c>POST /KasuVideo/Requests/Check/Bazarr</c> takes.</summary>
+public sealed class BazarrCheckInput
 {
     /// <summary>Gets or sets the address to check; none, like the key, for the saved ones.</summary>
     public string? Url { get; set; }
