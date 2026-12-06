@@ -14,8 +14,11 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
   person, item and language; five waiting each, unless an administrator says otherwise
   (`MaxPendingSubtitles`, 1 to 50); ten a minute. An administrator approves, declines with a reason, or
   retries what wasn't found; an administrator's own is approved at once. In the background, one request
-  and one episode at a time, Bazarr searches its providers (two minutes at most each), and Jellyfin
-  refreshes each episode found so its new subtitles show. A request ends `done`, `partly`, `nothing` or
+  and one episode at a time: subtitles Bazarr has already, as asked for (a file, or a track inside the
+  video), count as found without a search; otherwise Bazarr searches its providers, and the companion
+  follows the search Bazarr 1.6 queues (the episode and Bazarr's jobs, every three seconds, two minutes
+  at most each; an older Bazarr's answer says what came of it). Jellyfin refreshes each episode found so
+  its new subtitles show. A request ends `done`, `partly`, `nothing` or
   `failed`; why it failed is for administrators only. A restart picks up where it stopped. Routes under
   `/KasuVideo/Subtitles` (and `/KasuVideo/Subtitles/Admin`); the settings with series requests'
   (`BazarrUrl`, `HasBazarrKey`, `SubtitlesEnabled`, `MaxPendingSubtitles`, `POST Check/Bazarr`,
@@ -30,7 +33,8 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
 - Bazarr's key is kept as Sonarr's is: in the companion's own settings file, never answered or logged,
   never sent to another address (a new address needs it given again), forgotten on its own
   (`DELETE /KasuVideo/Requests/Settings/Keys/Bazarr`) and on uninstalling. Bazarr's and Sonarr's own
-  messages never reach members; a search is sent once, and never again by itself when its answer is lost.
+  messages never reach members, and Bazarr's jobs' names are only matched, never logged; a search is sent
+  once, and never again by itself when its answer is lost or while it is followed.
 - Guests and API keys can't use subtitle requests.
 
 ## [0.3.0] - 2026-12-03

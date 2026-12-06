@@ -430,13 +430,21 @@ fresh Bazarr has none).
    at once. A request that failed, found some or found nothing can be retried: what wasn't found is
    looked for again, what was stays.
 3. **Searching.** In the background, one request at a time, one episode at a time: the series and its
-   episodes are found in Sonarr anew (its ids change when a series is added again), then Bazarr is asked to
-   search its providers for each episode still pending and download the best (`PATCH
-   /api/episodes/subtitles`, up to two minutes each), and what became of it is saved before the next.
-   Bazarr's answer decides, never its words: found (`204`), nothing (`500`, its providers had nothing or
-   were in trouble), or `not-in-bazarr` (`404`); these go on to the next episode. A key it doesn't take
-   (`refused`), subtitles it couldn't save (`cant-save`, `409`: its rights or path mappings), or no answer
-   (`bazarr-unavailable`) stop the request there. A series or episode Sonarr no longer has is
+   episodes are found in Sonarr anew (its ids change when a series is added again), then, for each episode
+   still pending, Bazarr is asked what it has of it (`GET /api/episodes`). Subtitles there already in that
+   language, forced or not and for the deaf and hard of hearing or not as asked (a file, or a track inside
+   the video), are found without a search; an episode Bazarr doesn't know is `not-in-bazarr`. Otherwise
+   Bazarr is asked to search its providers and download the best (`PATCH /api/episodes/subtitles`, sent
+   once). Bazarr 1.6 only puts the search in its jobs' line and answers `204` at once, whatever comes of it,
+   so the companion follows it, every three seconds for up to two minutes: the episode, and Bazarr's jobs
+   (`GET /api/system/jobs`, by their names, states and times only). New subtitles as asked for are found;
+   the search's job ending without them is nothing (its providers had nothing or were in trouble); still
+   at it after two minutes is nothing for now (an administrator can retry). An older Bazarr, without jobs,
+   searched before it answered: its status says what came of it (`500` nothing, `404` `not-in-bazarr`,
+   `409` `cant-save`), and after a `2xx` the episode is read once. Bazarr's words never decide. Found,
+   nothing and `not-in-bazarr` go on to the next episode; what became of each is saved before the next. A
+   key it doesn't take (`refused`), subtitles it couldn't save (`cant-save`: its rights or path mappings),
+   or no answer (`bazarr-unavailable`) stop the request there. A series or episode Sonarr no longer has is
    `not-in-sonarr`; a Sonarr that can't be asked, `sonarr-unavailable`.
 4. **Showing.** Each episode found is refreshed in Jellyfin (as "scan for new and updated files" does),
    so the subtitle file Bazarr saved beside it shows.
@@ -595,6 +603,15 @@ out). CI runs it on every push to `main`.
   Sonarr, a deleted user. And the package as jprm 1.1.0 builds it, over a released 0.2.0 that was set up, back to
   that 0.2.0, and up again (29 checks each): every setting, key and file was kept. Not checked: a
   download through an indexer, Sonarr 5, and a large library's speed.
+- **Subtitle requests' search** (2026-12-06), against a throwaway Bazarr 1.6.2 with its Sonarr: it
+  answers a search `204`, `application/json` and nothing in it, in a few milliseconds, and the job it
+  queues is "Searching subtitles" (`pending`), then "Searching ES for {series} - S01E01 - {title}" (`ES:HI`
+  for the deaf and hard of hearing), `completed` within a second (its providers found nothing). Against
+  it, the client found English that was already inside the video (normal and forced) without a search,
+  answered `not-in-bazarr` for an episode it doesn't know and `refused` for a wrong key without one, and
+  for Spanish and Spanish for the deaf and hard of hearing sent one search each and answered nothing at
+  its first look, three seconds later. Not checked: a search that downloads something (its providers
+  were left as they were), and a Bazarr older than 1.6.
 
 ## Security
 
@@ -616,8 +633,10 @@ to an address it's given, is for administrators only.
 **Subtitle requests** add Bazarr, whose key can change its settings: it is kept, checked and never
 answered or logged as Sonarr's is (in the same file; another address never gets it; a check takes an
 address and a key together or neither), and goes only in Bazarr's `X-API-KEY` header. Bazarr's own
-messages (its 500s carry its providers' errors) are never read, logged or passed on: its status says what
-happened. A search is sent once, on a connection of its own.
+messages (its 500s carry its providers' errors, its jobs' progress what they found) are never read,
+logged or passed on: its statuses, the subtitles an episode has, and its search jobs' states and times
+say what happened, and a job's name is only matched, never logged or kept. A search is sent once, on a
+connection of its own; what came of it is only read.
 
 **Series requests** talk to two other servers, with keys that can do harm. Sonarr's key has no limits:
 whoever holds it can change or delete anything in that Sonarr. So it and TMDB's token are in a file that

@@ -196,7 +196,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<ISubtitleLibrary, JellyfinSubtitleLibrary>();
         serviceCollection.AddSingleton<ISubtitleSource>(_ => new BazarrClient(
             new OutsideJson(TimeSpan.FromSeconds(8)),
-            new OutsideJson(BazarrClient.SearchTimeout, freshConnections: true)));
+            new OutsideJson(BazarrClient.SearchTimeout, freshConnections: true),
+            TimeProvider.System,
+            BazarrClient.LookEvery));
         serviceCollection.AddSingleton<SubtitleService>(services =>
         {
             var config = services.GetRequiredService<RequestConfigService>();
