@@ -169,6 +169,28 @@ public sealed class SonarrReportTests : IDisposable
         Assert.StartsWith("DELETE /base/api/v3/episodefile/102 ", Sent, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(200, TargetReply.Ok)]
+    [InlineData(202, TargetReply.Ok)]
+    [InlineData(204, TargetReply.Ok)]
+    [InlineData(404, TargetReply.None)]
+    [InlineData(409, TargetReply.NotOne)]
+    [InlineData(401, TargetReply.Refused)]
+    [InlineData(503, TargetReply.Unavailable)]
+    public async Task AnAnswerSaidToBeJsonWithNothingInItIsStillOne(int status, TargetReply reply)
+    {
+        // Its status says what happened, as with JSON in it.
+        var empty = $"HTTP/1.1 {status} X\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        Assert.Equal(reply, await Client(_ => empty).DeleteFileAsync(_config, 102, CancellationToken.None));
+        if (status / 100 == 2)
+        {
+            Assert.Equal(reply, await Client(_ => empty).SearchAsync(_config, [12], CancellationToken.None));
+            Assert.Equal(reply, await Client(_ => empty).MonitorEpisodesAsync(_config, [12], CancellationToken.None));
+            Assert.Equal(reply, await Client(_ => empty).MonitorAsync(_config, 3, 1, [12], CancellationToken.None));
+            Assert.Equal(2, _server!.Heads.Count);
+        }
+    }
+
     [Fact]
     public async Task A404ElsewhereIsntGone() =>
         Assert.Equal(TargetReply.Unavailable, await Client(_ => FakeServer.Json("{}", 404)).SearchAsync(_config, [1], CancellationToken.None));

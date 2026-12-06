@@ -8,11 +8,11 @@ namespace Jellyfin.Plugin.KasuVideoCompanion.Requests;
 
 /// <summary>What another server answered: its status, and its JSON if it was JSON.</summary>
 /// <param name="Status">The status; 0 when there was no usable answer.</param>
-/// <param name="Json">The JSON, or null.</param>
+/// <param name="Json">The JSON, or null: it wasn't JSON, or there was nothing in it.</param>
 /// <param name="RetryAfter">How long it asks to be left alone, if it does.</param>
 public sealed record OutsideAnswer(int Status, JsonElement? Json, TimeSpan? RetryAfter)
 {
-    /// <summary>No usable answer: none at all, not in time, too long, or cut short.</summary>
+    /// <summary>No usable answer: none at all, not in time, too long, cut short, or JSON that can't be read.</summary>
     public static readonly OutsideAnswer None = new(0, null, null);
 }
 
@@ -76,6 +76,13 @@ public sealed class OutsideJson : IDisposable
             if (body is null)
             {
                 return OutsideAnswer.None;
+            }
+
+            // Said to be JSON, and nothing in it (Bazarr 1.6's 204s are): an answer all the same, its
+            // status without JSON. JSON that is there and can't be read is no answer.
+            if (body.Length == 0)
+            {
+                return new OutsideAnswer((int)response.StatusCode, null, retry);
             }
 
             using var document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 32 });

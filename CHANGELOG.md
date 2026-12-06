@@ -22,6 +22,10 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
   `DELETE Settings/Keys/Bazarr`); kept in `subtitle-requests.json`; the `subtitleRequests` capability.
 - New refusals: `unknown-language` (400), `no-episodes` (422), `bazarr-unavailable` (424).
 
+### Fixed
+- An answer said to be JSON with nothing in it (as Bazarr 1.6's `204`s are, and as Sonarr may give) is
+  taken for what its status says, no longer for no answer at all.
+
 ### Security
 - Bazarr's key is kept as Sonarr's is: in the companion's own settings file, never answered or logged,
   never sent to another address (a new address needs it given again), forgotten on its own
