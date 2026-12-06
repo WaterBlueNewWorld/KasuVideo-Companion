@@ -84,6 +84,15 @@ public sealed record RequestError(string Code)
 
     /// <summary>The requests can't be read or saved just now.</summary>
     public static readonly RequestError StoreUnavailable = new("store-unavailable");
+
+    /// <summary>The subtitles' language isn't one Bazarr offers (enabled in it).</summary>
+    public static readonly RequestError UnknownLanguage = new("unknown-language");
+
+    /// <summary>Nothing under the item can be asked for: no episode the caller can see that Sonarr has.</summary>
+    public static readonly RequestError NoEpisodes = new("no-episodes");
+
+    /// <summary>Bazarr can't be asked just now.</summary>
+    public static readonly RequestError BazarrUnavailable = new("bazarr-unavailable");
 }
 
 /// <summary>A value, or why there isn't one.</summary>

@@ -32,10 +32,15 @@ public sealed class FakeReportTarget : IReportTarget
             : new TargetAnswer<TargetShow>(TargetReply.Ok, Show));
     }
 
+    /// <summary>Gets or sets what asking for a season's episodes answers instead of them, if anything.</summary>
+    public TargetReply? EpisodesFail { get; set; }
+
     public Task<TargetAnswer<IReadOnlyList<TargetEpisode>>> EpisodesAsync(RequestConfig to, int seriesId, int season, CancellationToken cancellationToken)
     {
         Calls.Add($"episodes {seriesId} {season}");
-        return Task.FromResult(new TargetAnswer<IReadOnlyList<TargetEpisode>>(TargetReply.Ok, Episodes.GetValueOrDefault(season) ?? []));
+        return Task.FromResult(EpisodesFail is { } fails
+            ? new TargetAnswer<IReadOnlyList<TargetEpisode>>(fails, null)
+            : new TargetAnswer<IReadOnlyList<TargetEpisode>>(TargetReply.Ok, Episodes.GetValueOrDefault(season) ?? []));
     }
 
     public Task<TargetAnswer<TargetFile>> FileAsync(RequestConfig to, int fileId, CancellationToken cancellationToken)

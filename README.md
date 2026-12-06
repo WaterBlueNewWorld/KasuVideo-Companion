@@ -46,7 +46,7 @@ All under the server's base URL (for example `/jellyfin`, if the server has that
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, and from 0.3.0 `seriesRequests` and `playbackSettings`. From 0.3.0 it also has `Playback`: `{ "SpeedTest", "HeavyH264", "PictureInPicture" }` ([Playback for everyone](#playback-for-everyone)). |
+| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, from 0.3.0 `seriesRequests` and `playbackSettings`, and after 0.3.0 `subtitleRequests`. From 0.3.0 it also has `Playback`: `{ "SpeedTest", "HeavyH264", "PictureInPicture" }` ([Playback for everyone](#playback-for-everyone)). |
 | `GET /KasuVideo/Companion/Manifests` | Any signed-in user | `{ "Manifests": [{ "PluginId", "PluginName", "PluginVersion", "Page", "Manifest" }] }`: the manifest of every **active** plugin, read from the plugin's own resources. A page that isn't JSON is left out and logged (without its content). |
 | `GET /KasuVideo/Companion/Implementations` | Administrators (`RequiresElevation`) | `{ "Plugins": [{ "Id", "Name", "Version", "Status", "Interfaces": [{ "Interface", "Name", "Types" }], "Routes" }] }`: for every plugin, the Jellyfin interfaces its public types implement and the API routes its controllers add. |
 
@@ -135,13 +135,28 @@ on and off with series requests:
 | `POST Queue/{id:guid}/Resolve` | Administrators | `{ "Revision", "Answer" }`: it is fixed; its reporters read the answer (200 characters). |
 | `POST Queue/{id:guid}/Dismiss` | Administrators | `{ "Revision", "Answer" }`: there is nothing to fix. |
 
+After 0.3.0, subtitle requests ([below](#subtitle-requests)): the members' under `/KasuVideo/Subtitles`, the
+administrators' under `/KasuVideo/Subtitles/Admin`; their settings are with series requests' (`Settings`,
+`Check/Bazarr`, `Settings/Keys/Bazarr` above).
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET Status` | Members, 60 a minute | `{ "Enabled", "Languages": [{ "Code", "Name" }] }`: whether subtitles can be requested (turned on, with Bazarr's and Sonarr's addresses and keys), and in which languages: those Bazarr has enabled (`Code` is Bazarr's `code2`), kept for ten minutes, by name; none while Bazarr can't be asked. A companion without subtitle requests answers 404. |
+| `POST Requests` | Members, 10 a minute | `{ "ItemId", "Language", "Forced", "HearingImpaired", "Note" }`: a series, a season or an episode they can see, in one of `Status`'s languages; `Note` 500 characters. Its episodes are those of the item they can see that Sonarr has, each number once. One open request (`waiting`, `approved` or `searching`) per person, item and language (`already-requested`); `MaxPendingSubtitles` waiting each (`too-many`). An administrator's own is approved at once and not counted. Answers the request, as in `Requests/Mine`. |
+| `GET Requests/Mine` | Members, 60 a minute | `{ "Requests": [{ "Id", "Revision", "ItemId", "Kind", "SeriesName", "Title", "Language", "LanguageName", "Forced", "HearingImpaired", "Note", "State", "DeclineReason", "DecidedAt", "CreatedAt", "ChangedAt", "Episodes": [{ "ItemId", "Season", "Episode", "Name", "State", "Tried" }] }] }`, newest first. `Kind` is `series`, `season` or `episode`; `Title` the series' name, `S2` for a season, `S2E5 · its name` for an episode. `State` is `waiting`, `approved`, `searching`, `done` (every episode found), `partly`, `nothing`, `declined` or `failed`; an episode's `pending`, `found`, `nothing` or `failed`. Never why it failed, nor who decided. |
+| `DELETE Requests/Mine/{id:guid}` | Members, 10 a minute | Takes back one of their own while it is `waiting`: `204`, and it is gone; `409 state` once it isn't. |
+| `GET Queue` (`/KasuVideo/Subtitles/Admin`) | Administrators | `?closed=&start=&limit=` (1–100): `{ "Total", "Requests" }`, the open ones (`waiting`, `approved`, `searching`, and `failed`, which wait for a decision) oldest first, or the closed ones newest first. Each as in `Requests/Mine`, with `RequesterId`, `RequesterName`, `Problem` (why it failed), `DecidedByName`, and each episode's `Problem`. |
+| `POST Queue/{id:guid}/Approve` (`/KasuVideo/Subtitles/Admin`) | Administrators | `{ "Revision" }`, of a `waiting` one: it is searched for in the background, in its turn. Answers it as in `Queue`. |
+| `POST Queue/{id:guid}/Decline` (`/KasuVideo/Subtitles/Admin`) | Administrators | `{ "Revision", "Reason" }`, of a `waiting` or `failed` one; its requester reads the reason (200 characters). |
+| `POST Queue/{id:guid}/Retry` (`/KasuVideo/Subtitles/Admin`) | Administrators | `{ "Revision" }`, of a `failed`, `partly` or `nothing` one: the episodes not found are `pending` again, and it is searched for in its turn. |
+
 What is `null` is left out of an answer. A decision names the `Revision` it was made on. Refusals
 answer `{ "Error": code }`: `off`, `no-user`, `guest-not-allowed`, `not-admin` (403); `bad-seasons`,
-`bad-options`, `bad-query`, `bad-page`, `bad-check` (400); `not-found` (404); `already-requested`,
+`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language` (400); `not-found` (404); `already-requested`,
 `seasons-taken`, `already-available`, `already-reported`, `nothing-to-do`, `not-in-sonarr`, `too-many`, `state`, `changed`,
 `requester-gone` (409);
-`not-requestable`, `not-reportable` (422);
-`tmdb-unavailable`, `sonarr-unavailable` (424, whatever they answered: a 401 of theirs would look like
+`not-requestable`, `not-reportable`, `no-episodes` (422);
+`tmdb-unavailable`, `sonarr-unavailable`, `bazarr-unavailable` (424, whatever they answered: a 401 of theirs would look like
 the end of the caller's own session); `too-many-requests` (429, with `Retry-After`);
 `store-unavailable` (503).
 
@@ -397,6 +412,43 @@ requests go after 90 days, or when one person has more than a hundred. A deleted
 has been gone for five minutes, those under way once they've ended. Uninstalling deletes the settings
 and keys and leaves the requests.
 
+## Subtitle requests
+
+After 0.3.0. Members ask for subtitles in a language for a series, a season or an episode they can see;
+nothing is searched for until an administrator approves. Set up from KasuVideo's page for the companion,
+beside series requests: the address and API key of the server's own **Bazarr** (checked on 1.6.2), and
+Sonarr's (Bazarr knows series and episodes by Sonarr's ids, so only what Sonarr has can be asked for; TMDB
+isn't needed). Off until an administrator turns them on; the languages are those enabled in Bazarr (a
+fresh Bazarr has none).
+
+1. **Asking.** What the item is comes from the library, parental control included: one a member can't see
+   answers as if it weren't there. Its episodes are those under it they can see, with numbers, matched to
+   Sonarr's by season and number (Sonarr's series by its TVDB id); none left is `no-episodes`, a series
+   Sonarr doesn't have is `not-in-sonarr`. The language must be one Bazarr offers. A browser sends only the
+   item's id, the language's code, the two choices and a note.
+2. **Deciding.** An administrator approves, or declines with a reason; an administrator's own is approved
+   at once. A request that failed, found some or found nothing can be retried: what wasn't found is
+   looked for again, what was stays.
+3. **Searching.** In the background, one request at a time, one episode at a time: the series and its
+   episodes are found in Sonarr anew (its ids change when a series is added again), then Bazarr is asked to
+   search its providers for each episode still pending and download the best (`PATCH
+   /api/episodes/subtitles`, up to two minutes each), and what became of it is saved before the next.
+   Bazarr's answer decides, never its words: found (`204`), nothing (`500`, its providers had nothing or
+   were in trouble), or `not-in-bazarr` (`404`); these go on to the next episode. A key it doesn't take
+   (`refused`), subtitles it couldn't save (`cant-save`, `409`: its rights or path mappings), or no answer
+   (`bazarr-unavailable`) stop the request there. A series or episode Sonarr no longer has is
+   `not-in-sonarr`; a Sonarr that can't be asked, `sonarr-unavailable`.
+4. **Showing.** Each episode found is refreshed in Jellyfin (as "scan for new and updated files" does),
+   so the subtitle file Bazarr saved beside it shows.
+5. **Ending.** Every episode found: `done`; some: `partly`; none: `nothing`; every one failed, or stopped:
+   `failed`, with why for administrators. Members see where it is and each episode's state, never why.
+
+A stop (a restart, an update) leaves the request being searched for as it was: at the next start it waits
+for its turn again, and only its pending episodes are asked for. Turning subtitle requests off stops
+before the next episode; the rest waits. Requests are kept in `subtitle-requests.json`, beside series
+requests; closed ones go after 90 days or past a hundred per person, and a deleted user's once the user has
+been gone for five minutes. Guests never ask.
+
 ## Installing
 
 ### From its plugin repository
@@ -446,7 +498,8 @@ provides them.
 dotnet test tests/Jellyfin.Plugin.KasuVideoCompanion.Tests
 ```
 
-The tests (xUnit) run without a Jellyfin server, a Sonarr or a network: series requests (their rules,
+The tests (xUnit) run without a Jellyfin server, a Sonarr, a Bazarr or a network: subtitle requests (their
+rules, settings, searching, and what Bazarr may answer), series requests (their rules,
 store, sending, arriving, what is told to whom, and what TMDB and Sonarr may answer, from servers in
 memory that answer anything), guest passes' rules, store, codes, names and
 policy, the settings' ranges, the visitors' rate limit, the guard's allow-list (with every
@@ -465,10 +518,11 @@ out). CI runs it on every push to `main`.
 | `Api/CompanionController.cs` | Info, Manifests, Implementations and NoticeKey. |
 | `Api/SettingsController.cs` | Settings, RoomSettings and the rooms server's check. |
 | `Api/GuestsController.cs` | Guest passes' routes. |
-| `Api/RequestsController.cs`, `Api/RequestAdminController.cs` | Series requests' routes, for members and for administrators. |
+| `Api/RequestsController.cs`, `Api/RequestAdminController.cs` | Series requests' routes, for members and for administrators (the settings of subtitle requests too). |
+| `Api/SubtitlesController.cs`, `Api/SubtitleAdminController.cs` | Subtitle requests' routes, for members and for administrators. |
 | `Configuration/` | The settings (`PluginConfiguration`), their ranges (`SettingsBounds`) and the playback settings' choices (`PlaybackChoices`). |
 | `Guests/` | Guest passes: the rules (`GuestPassService`), the store, codes, names, the guest policy, the provider that refuses passwords, Jellyfin's side (`JellyfinGuestAccounts`), the two scheduled tasks (`GuestPassCleanupTask`, `LeftoverGuestAccountsTask`), the visitors' rate limit, the guard (`GuestGuard`, `GuestAccessRules`, `GroupTracker`, `GroupRecorder`, `GuestStalls`), the end of every pass when the server stops (`GuestPassesOnStop`), and the notices to the rooms server (`EndNotices`, signed with `NoticeKey`). |
-| `Requests/` | Series requests: the rules (`RequestService`, `RequestGate`, `ParentalRules`), what is saved (`SavedState`, `RequestStore`, `RequestConfigService`), TMDB (`TmdbClient`, `RequestCatalogue`) and Sonarr (`SonarrClient`) behind one careful HTTP client (`OutsideJson`), sending (`SendWorker`, `SendService`), arriving (`Reconciler`, `ReconcileService`, `JellyfinRequestLibrary`) and what is told to whom (`RequestDesk`). |
+| `Requests/` | Series requests: the rules (`RequestService`, `RequestGate`, `ParentalRules`), what is saved (`SavedState`, `RequestStore`, `RequestConfigService`), TMDB (`TmdbClient`, `RequestCatalogue`) and Sonarr (`SonarrClient`) behind one careful HTTP client (`OutsideJson`), sending (`SendWorker`, `SendService`), arriving (`Reconciler`, `ReconcileService`, `JellyfinRequestLibrary`) and what is told to whom (`RequestDesk`). Subtitle requests: the rules and store (`SubtitleService`, `SubtitleRequest`), Bazarr (`BazarrClient`), what is told to whom (`SubtitleDesk`), the search (`SubtitleWorker`, `SubtitleSearchService`) and Jellyfin's side (`JellyfinSubtitleLibrary`). |
 | `tests/` | The tests ([Testing](#testing)). |
 | `Jellyfin.Plugin.KasuVideoCompanion.csproj` | The project; its `<Version>` is the plugin's version. |
 | `build.yaml` | What jprm (Jellyfin's plugin repository tool) needs to package it: name, id, version, `targetAbi`, the catalog's texts and this version's changelog. |
@@ -558,6 +612,12 @@ anything about the plugins themselves or the settings, `[Authorize(Policy =
 Policies.RequiresElevation)]`; the three anonymous routes, `[AllowAnonymous]`. The notices'
 private key never leaves the companion's folder; the rooms server's check, which sends a request
 to an address it's given, is for administrators only.
+
+**Subtitle requests** add Bazarr, whose key can change its settings: it is kept, checked and never
+answered or logged as Sonarr's is (in the same file; another address never gets it; a check takes an
+address and a key together or neither), and goes only in Bazarr's `X-API-KEY` header. Bazarr's own
+messages (its 500s carry its providers' errors) are never read, logged or passed on: its status says what
+happened. A search is sent once, on a connection of its own.
 
 **Series requests** talk to two other servers, with keys that can do harm. Sonarr's key has no limits:
 whoever holds it can change or delete anything in that Sonarr. So it and TMDB's token are in a file that

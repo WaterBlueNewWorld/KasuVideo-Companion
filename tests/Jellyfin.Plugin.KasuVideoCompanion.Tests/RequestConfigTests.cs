@@ -444,6 +444,9 @@ public class RequestConfigTests
         { "Reports", "GET Queue" }, { "Reports", "GET Queue/{id:guid}/Facts" }, { "Reports", "POST Queue/{id:guid}/Search" }, { "Reports", "PUT Mine/{id:guid}" },
         { "Reports", "POST Queue/{id:guid}/AddSeason" }, { "Reports", "POST Queue/{id:guid}/Replace" },
         { "Reports", "POST Queue/{id:guid}/Resolve" }, { "Reports", "POST Queue/{id:guid}/Dismiss" },
+        { "Subtitles", "GET Status" }, { "Subtitles", "POST Requests" }, { "Subtitles", "GET Requests/Mine" }, { "Subtitles", "DELETE Requests/Mine/{id:guid}" },
+        { "SubtitleAdmin", "GET Queue" }, { "SubtitleAdmin", "POST Queue/{id:guid}/Approve" }, { "SubtitleAdmin", "POST Queue/{id:guid}/Decline" },
+        { "SubtitleAdmin", "POST Queue/{id:guid}/Retry" },
     };
 
     private static Type[] Controllers => typeof(RequestControllerBase).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(RequestControllerBase))).ToArray();
@@ -468,7 +471,7 @@ public class RequestConfigTests
     {
         var action = Assert.Single(Actions(Controllers.Single(c => c.Name == controller + "Controller")), a => Route(a) == route);
         var authorize = Assert.Single(action.GetCustomAttributes<AuthorizeAttribute>());
-        var forAdministrators = controller == "RequestAdmin" || (controller == "Reports" && route.Contains(" Queue", StringComparison.Ordinal));
+        var forAdministrators = controller is "RequestAdmin" or "SubtitleAdmin" || (controller == "Reports" && route.Contains(" Queue", StringComparison.Ordinal));
         Assert.Equal(forAdministrators ? Policies.RequiresElevation : null, authorize.Policy);
         Assert.Empty(action.GetCustomAttributes<AllowAnonymousAttribute>());
     }
@@ -489,7 +492,7 @@ public class RequestConfigTests
 
     [Fact]
     public void ItIsAnnouncedWithWhatWasThereBefore() =>
-        Assert.Equal(["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests", "playbackSettings"], CompanionController.Capabilities);
+        Assert.Equal(["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests", "playbackSettings", "subtitleRequests"], CompanionController.Capabilities);
 
     [Theory]
     [MemberData(nameof(Routes))]
@@ -513,7 +516,11 @@ public class RequestConfigTests
     public void TheReadmeNamesEveryFieldOfTheAnswers()
     {
         var readme = Readme();
-        foreach (var type in new[] { typeof(RequestStatus), typeof(TmdbPage), typeof(TmdbSeries), typeof(TitleView), typeof(MyRequest), typeof(QueuePage), typeof(QueuedRequest), typeof(RequestProgress), typeof(RequestConfigView), typeof(RequestConfigInput), typeof(SendOptions), typeof(TargetChoices), typeof(TargetProfile), typeof(TargetFolder), typeof(DecisionInput), typeof(RequestInput), typeof(BazarrCheckInput) })
+        foreach (var type in new[]
+        {
+            typeof(RequestStatus), typeof(TmdbPage), typeof(TmdbSeries), typeof(TitleView), typeof(MyRequest), typeof(QueuePage), typeof(QueuedRequest), typeof(RequestProgress), typeof(RequestConfigView), typeof(RequestConfigInput), typeof(SendOptions), typeof(TargetChoices), typeof(TargetProfile), typeof(TargetFolder), typeof(DecisionInput), typeof(RequestInput),
+            typeof(BazarrCheckInput), typeof(SubtitleStatus), typeof(SubtitleLanguage), typeof(SubtitleInput), typeof(MySubtitleRequests), typeof(MySubtitleRequest), typeof(SubtitleEpisodeView), typeof(SubtitleQueuePage), typeof(QueuedSubtitleRequest), typeof(SubtitleDecisionInput),
+        })
         {
             foreach (var name in type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(p => p.Name))
             {
@@ -523,10 +530,20 @@ public class RequestConfigTests
     }
 
     [Fact]
+    public void EveryProblemOfASubtitleRequestIsInTheReadme()
+    {
+        var readme = Readme();
+        foreach (var problem in typeof(SubtitleProblems).GetFields(BindingFlags.Public | BindingFlags.Static).Select(f => (string)f.GetValue(null)!))
+        {
+            Assert.Contains($"`{problem}`", readme, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void TheReadmeNamesEveryStateARequesterIsTold()
     {
         var readme = Readme();
-        foreach (var state in new[] { "pending", "approved", "downloading", "partly-available", "completed", "declined", "cancelled", "gone" })
+        foreach (var state in new[] { "pending", "approved", "downloading", "partly-available", "completed", "declined", "cancelled", "gone", "waiting", "searching", "done", "partly", "nothing", "failed", "found", "series", "season", "episode" })
         {
             Assert.Contains($"`{state}`", readme, StringComparison.Ordinal);
         }
@@ -573,6 +590,9 @@ public class RequestConfigTests
 
         Assert.Equal(424, RequestControllerBase.StatusOf(RequestError.TmdbUnavailable));
         Assert.Equal(424, RequestControllerBase.StatusOf(RequestError.SonarrUnavailable));
+        Assert.Equal(424, RequestControllerBase.StatusOf(RequestError.BazarrUnavailable));
+        Assert.Equal(400, RequestControllerBase.StatusOf(RequestError.UnknownLanguage));
+        Assert.Equal(422, RequestControllerBase.StatusOf(RequestError.NoEpisodes));
     }
 
     /// <summary>What is logged.</summary>

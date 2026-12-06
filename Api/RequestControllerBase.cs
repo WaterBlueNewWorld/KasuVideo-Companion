@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Jellyfin.Plugin.KasuVideoCompanion.Api;
 
 /// <summary>
-/// What the routes of series requests share. Refusals answer <c>{"Error": code}</c>
+/// What the routes of series and subtitle requests share. Refusals answer <c>{"Error": code}</c>
 /// (<see cref="RequestError"/>). What another server answered is never passed on, least of all a
 /// 401: KasuVideo would take it for its own session's end.
 /// </summary>
@@ -38,11 +38,11 @@ public abstract class RequestControllerBase : ControllerBase
     public static int StatusOf(RequestError error) => error.Code switch
     {
         "off" or "no-user" or "guest-not-allowed" or "not-admin" => StatusCodes.Status403Forbidden,
-        "bad-seasons" or "bad-options" or "bad-query" or "bad-page" or "bad-check" => StatusCodes.Status400BadRequest,
+        "bad-seasons" or "bad-options" or "bad-query" or "bad-page" or "bad-check" or "unknown-language" => StatusCodes.Status400BadRequest,
         "not-found" => StatusCodes.Status404NotFound,
         "already-requested" or "seasons-taken" or "already-available" or "already-reported" or "nothing-to-do" or "not-in-sonarr" or "too-many" or "state" or "changed" or "requester-gone" => StatusCodes.Status409Conflict,
-        "not-requestable" or "not-reportable" => StatusCodes.Status422UnprocessableEntity,
-        "tmdb-unavailable" or "sonarr-unavailable" => StatusCodes.Status424FailedDependency,
+        "not-requestable" or "not-reportable" or "no-episodes" => StatusCodes.Status422UnprocessableEntity,
+        "tmdb-unavailable" or "sonarr-unavailable" or "bazarr-unavailable" => StatusCodes.Status424FailedDependency,
         "too-many-requests" => StatusCodes.Status429TooManyRequests,
         "store-unavailable" => StatusCodes.Status503ServiceUnavailable,
         _ => StatusCodes.Status500InternalServerError,

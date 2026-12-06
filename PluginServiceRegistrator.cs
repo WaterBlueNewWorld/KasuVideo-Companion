@@ -20,9 +20,9 @@ namespace Jellyfin.Plugin.KasuVideoCompanion;
 /// groups (<see cref="GroupTracker"/>, written by <see cref="GroupRecorder"/>), the guard every API
 /// call passes through (<see cref="GuestGuard"/>, with <see cref="GuestStalls"/>), the notices that
 /// tell the rooms server a pass ended (<see cref="EndNotices"/>, signed with
-/// <see cref="NoticeKey"/>), and the end of every pass when the server stops
-/// (<see cref="GuestPassesOnStop"/>). Jellyfin finds this class in the plugin's assembly and calls it
-/// once at startup.
+/// <see cref="NoticeKey"/>), the end of every pass when the server stops
+/// (<see cref="GuestPassesOnStop"/>), and series and subtitle requests. Jellyfin finds this class in the
+/// plugin's assembly and calls it once at startup.
 /// </summary>
 public class PluginServiceRegistrator : IPluginServiceRegistrator
 {
@@ -187,13 +187,62 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     }
 
     /// <summary>
-    /// Subtitle requests: Bazarr behind the same careful client as Sonarr. Off until an administrator
-    /// sets Bazarr up and turns them on.
+    /// Subtitle requests: the requests in a file of their own (their settings are with series requests'),
+    /// Bazarr behind the same careful client as Sonarr, and the search in the background. Off until an
+    /// administrator sets Bazarr up and turns them on.
     /// </summary>
     private static void RegisterSubtitles(IServiceCollection serviceCollection)
     {
+        serviceCollection.AddSingleton<ISubtitleLibrary, JellyfinSubtitleLibrary>();
         serviceCollection.AddSingleton<ISubtitleSource>(_ => new BazarrClient(
             new OutsideJson(TimeSpan.FromSeconds(8)),
             new OutsideJson(BazarrClient.SearchTimeout, freshConnections: true)));
+        serviceCollection.AddSingleton<SubtitleService>(services =>
+        {
+            var config = services.GetRequiredService<RequestConfigService>();
+            return new SubtitleService(
+                new SubtitleStore(new RequestFile(Path.Combine(Plugin.Instance!.DataFolderPath, SubtitleStore.FileName)), TimeProvider.System),
+                services.GetRequiredService<RequestGate>(),
+                () => config.Current().ToSubtitleSettings(),
+                TimeProvider.System,
+                services.GetRequiredService<ILogger<SubtitleService>>());
+        });
+        serviceCollection.AddSingleton<SubtitleDesk>(services =>
+        {
+            var config = services.GetRequiredService<RequestConfigService>();
+            var desk = new SubtitleDesk(
+                services.GetRequiredService<SubtitleService>(),
+                services.GetRequiredService<IRequestLibrary>(),
+                services.GetRequiredService<ISubtitleLibrary>(),
+                services.GetRequiredService<IReportTarget>(),
+                services.GetRequiredService<ISubtitleSource>(),
+                config.Current,
+                services.GetRequiredService<IRequestPeople>(),
+                services.GetRequiredService<RequestGate>(),
+                TimeProvider.System);
+            config.Changed += (before, after) =>
+            {
+                if (before.BazarrUrl != after.BazarrUrl || before.BazarrKey != after.BazarrKey)
+                {
+                    desk.ForgetLanguages();
+                }
+            };
+            return desk;
+        });
+        serviceCollection.AddSingleton<SubtitleWorker>(services => new SubtitleWorker(
+            services.GetRequiredService<SubtitleService>(),
+            services.GetRequiredService<RequestConfigService>().Current,
+            services.GetRequiredService<IReportTarget>(),
+            services.GetRequiredService<ISubtitleSource>(),
+            services.GetRequiredService<ISubtitleLibrary>(),
+            services.GetRequiredService<RequestGate>(),
+            TimeProvider.System,
+            services.GetRequiredService<ILogger<SubtitleWorker>>()));
+        serviceCollection.AddHostedService(services => new SubtitleSearchService(
+            services.GetRequiredService<SubtitleWorker>(),
+            services.GetRequiredService<SubtitleService>(),
+            services.GetRequiredService<RequestConfigService>(),
+            TimeProvider.System,
+            services.GetRequiredService<ILogger<SubtitleSearchService>>()));
     }
 }

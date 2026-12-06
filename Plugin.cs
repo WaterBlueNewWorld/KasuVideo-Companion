@@ -42,12 +42,13 @@ public class Plugin : BasePlugin<PluginConfiguration>
 
     /// <inheritdoc />
     public override string Description =>
-        "KasuVideo's side of the server: what other plugins add to KasuVideo, Watch together's settings, guest passes, and series requests.";
+        "KasuVideo's side of the server: what other plugins add to KasuVideo, Watch together's settings, guest passes, series requests and subtitle requests.";
 
     /// <summary>
     /// Uninstalling ends every guest pass, which deletes every guest's account: without the
-    /// companion nothing would confine their tokens. The keys of series requests go too, whether or
-    /// not the companion ever used them; the requests stay, for when it is installed again.
+    /// companion nothing would confine their tokens. The keys of series and subtitle requests (Sonarr's,
+    /// TMDB's and Bazarr's, in one file) go too, whether or not the companion ever used them; the
+    /// requests stay, for when it is installed again.
     /// </summary>
     public override void OnUninstalling()
     {
