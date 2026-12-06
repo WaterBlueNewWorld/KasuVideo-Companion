@@ -6,6 +6,29 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
 
 ## [Unreleased]
 
+### Added
+- **Subtitle requests through Bazarr**, off until an administrator sets them up (Bazarr's address and
+  key, beside Sonarr's; TMDB isn't needed) and turns them on. Members ask for subtitles in a language
+  Bazarr has enabled (forced, or for the deaf and hard of hearing, if they like) for a series, a season or
+  an episode they can see; its episodes are those they can see that Sonarr has. One open request per
+  person, item and language; five waiting each, unless an administrator says otherwise
+  (`MaxPendingSubtitles`, 1 to 50); ten a minute. An administrator approves, declines with a reason, or
+  retries what wasn't found; an administrator's own is approved at once. In the background, one request
+  and one episode at a time, Bazarr searches its providers (two minutes at most each), and Jellyfin
+  refreshes each episode found so its new subtitles show. A request ends `done`, `partly`, `nothing` or
+  `failed`; why it failed is for administrators only. A restart picks up where it stopped. Routes under
+  `/KasuVideo/Subtitles` (and `/KasuVideo/Subtitles/Admin`); the settings with series requests'
+  (`BazarrUrl`, `HasBazarrKey`, `SubtitlesEnabled`, `MaxPendingSubtitles`, `POST Check/Bazarr`,
+  `DELETE Settings/Keys/Bazarr`); kept in `subtitle-requests.json`; the `subtitleRequests` capability.
+- New refusals: `unknown-language` (400), `no-episodes` (422), `bazarr-unavailable` (424).
+
+### Security
+- Bazarr's key is kept as Sonarr's is: in the companion's own settings file, never answered or logged,
+  never sent to another address (a new address needs it given again), forgotten on its own
+  (`DELETE /KasuVideo/Requests/Settings/Keys/Bazarr`) and on uninstalling. Bazarr's and Sonarr's own
+  messages never reach members; a search is sent once, and never again by itself when its answer is lost.
+- Guests and API keys can't use subtitle requests.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added
