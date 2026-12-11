@@ -6,12 +6,12 @@
 # rewrite it for every release. Releasing: .github/workflows/release.yml.
 name: "KasuVideo Companion"
 guid: "03029e1f-b932-4b53-b101-aa9fd84158a3"
-version: "0.3.0.0"
+version: "0.4.0.0"
 # Jellyfin 10.11 and newer (checked on 10.11.11 and 12.1.0).
 targetAbi: "10.11.0.0"
 framework: "net9.0"
 owner: "WaterBlueNewWorld"
-overview: "KasuVideo's side of the server: plugins' additions, Watch together settings, guest passes, series requests"
+overview: "KasuVideo's side of the server: plugins' additions, Watch together settings, guest passes, series and subtitle requests"
 description: >
   Made for KasuVideo, a web frontend for Jellyfin. Plugins can add entries to
   KasuVideo's item menus and pages to its Dashboard by publishing a manifest (a
@@ -27,18 +27,21 @@ description: >
   page in Jellyfin's dashboard. From 0.3.0 members can ask for series that aren't in
   the library: an administrator approves, the plugin adds them to the server's own
   Sonarr, and says when they have arrived. Off until an administrator sets it up; it
-  uses the TMDB API but is not endorsed or certified by TMDB. Free software under the GNU AGPL v3 (source:
+  uses the TMDB API but is not endorsed or certified by TMDB. From 0.4.0 members can
+  ask for subtitles in a language: an administrator approves, and the plugin has the
+  server's own Bazarr look for them and Jellyfin read them. Off until an administrator
+  sets it up. Free software under the GNU AGPL v3 (source:
   https://github.com/WaterBlueNewWorld/KasuVideo-Companion).
 category: "General"
 image: "image.png"
 artifacts:
   - "Jellyfin.Plugin.KasuVideoCompanion.dll"
 changelog: >
-  0.3.0: series requests, off until an administrator sets them up from KasuVideo.
-  Members find series on TMDB and ask for seasons of them; an administrator approves;
-  the companion adds them to the server's own Sonarr and says when the episodes are
-  in the library, to each member only what they can see. Parental control holds for
-  what can be found and asked for. Sonarr's key and TMDB's token never leave the
-  server. A KasuVideo without series requests works with it as before.
-  Also: playback settings KasuVideo applies for everyone on the server (the idle
-  speed test, 10-bit H.264, picture in picture), set by administrators from KasuVideo.
+  0.4.0: subtitle requests, off until an administrator sets them up from KasuVideo
+  (Bazarr's address and key, beside Sonarr's). Members ask for subtitles in a language
+  Bazarr offers, forced or for the deaf and hard of hearing if they like, for a series,
+  a season or an episode they can see; an administrator approves or declines; the
+  companion has Bazarr look for each episode in turn and Jellyfin read what it found.
+  Bazarr's key never leaves the server and is never sent to another address. Guests
+  and API keys can't use them. A KasuVideo without subtitle requests works with it as
+  before.

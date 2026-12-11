@@ -11,7 +11,7 @@
 > * Simple, I was bored and I am lazy.
 
 ## Your AI Slop plugin, sir.
-A Jellyfin server plugin made for KasuVideo, a web frontend for Jellyfin. It does four things
+A Jellyfin server plugin made for KasuVideo, a web frontend for Jellyfin. It does five things
 Jellyfin itself doesn't do for KasuVideo:
 
 1. **What do the server's plugins add to KasuVideo?** Plugins describe their additions (entries
@@ -30,12 +30,16 @@ Jellyfin itself doesn't do for KasuVideo:
 4. **Series requests** (from 0.3.0). Members ask for series that aren't in the library, an
    administrator approves, and the companion adds them to the server's own Sonarr and says when
    they have arrived ([Series requests](#series-requests)).
+5. **Subtitle requests** (from 0.4.0). Members ask for subtitles in a language for something they
+   can see, an administrator approves, and the companion has the server's own Bazarr look for them
+   ([Subtitle requests](#subtitle-requests)).
 
 The first two change nothing on the server. Guest passes are off until an administrator turns
 them on; then they make and delete users. Series requests are off until an administrator sets them
-up; then they add series to Sonarr. KasuVideo works without the companion: plugins' additions show
+up; then they add series to Sonarr. Subtitle requests are off until an administrator sets them up;
+then they ask Bazarr to search. KasuVideo works without the companion: plugins' additions show
 for administrators only, the "what it does for the server" panel isn't there, and there are no
-guest passes or series requests.
+guest passes, series requests or subtitle requests.
 
 The manifest format is KasuVideo's, documented in its repository (`docs/PLUGIN_MANIFEST.md`);
 the companion only finds the manifests and hands them over, whatever they contain.
@@ -46,7 +50,7 @@ All under the server's base URL (for example `/jellyfin`, if the server has that
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, from 0.3.0 `seriesRequests` and `playbackSettings`, and after 0.3.0 `subtitleRequests`. From 0.3.0 it also has `Playback`: `{ "SpeedTest", "HeavyH264", "PictureInPicture" }` ([Playback for everyone](#playback-for-everyone)). |
+| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, from 0.3.0 `seriesRequests` and `playbackSettings`, and from 0.4.0 `subtitleRequests`. From 0.3.0 it also has `Playback`: `{ "SpeedTest", "HeavyH264", "PictureInPicture" }` ([Playback for everyone](#playback-for-everyone)). |
 | `GET /KasuVideo/Companion/Manifests` | Any signed-in user | `{ "Manifests": [{ "PluginId", "PluginName", "PluginVersion", "Page", "Manifest" }] }`: the manifest of every **active** plugin, read from the plugin's own resources. A page that isn't JSON is left out and logged (without its content). |
 | `GET /KasuVideo/Companion/Implementations` | Administrators (`RequiresElevation`) | `{ "Plugins": [{ "Id", "Name", "Version", "Status", "Interfaces": [{ "Interface", "Name", "Types" }], "Routes" }] }`: for every plugin, the Jellyfin interfaces its public types implement and the API routes its controllers add. |
 
@@ -108,14 +112,14 @@ are signed-in users who aren't guests; an API key isn't one, nor an administrato
 | `POST Queue/{id:guid}/Decline` | Administrators | `{ "Revision", "Reason" }`; the requester reads the reason (200 characters). |
 | `POST Queue/{id:guid}/Retry` | Administrators | `{ "Revision", "Options" }`: sends a failed one, or one that needs a decision, again; without options, with those it had; options are checked as in `Approve`. |
 | `POST Queue/{id:guid}/Link` | Administrators | `{ "Revision" }`: accepts that the series is, or will be, there by other means. |
-| `GET Settings` | Administrators | `{ "Revision", "Enabled", "MaxPending", "SonarrUrl", "HasSonarrKey", "HasTmdbToken", "Defaults", "EpisodeCounts" }`, and after 0.3.0 those of [subtitle requests](#subtitle-requests): `"BazarrUrl"` (empty when unset), `"HasBazarrKey"`, `"SubtitlesEnabled"`, `"MaxPendingSubtitles"`. Never a key. |
+| `GET Settings` | Administrators | `{ "Revision", "Enabled", "MaxPending", "SonarrUrl", "HasSonarrKey", "HasTmdbToken", "Defaults", "EpisodeCounts" }`, and from 0.4.0 those of [subtitle requests](#subtitle-requests): `"BazarrUrl"` (empty when unset), `"HasBazarrKey"`, `"SubtitlesEnabled"`, `"MaxPendingSubtitles"`. Never a key. |
 | `POST Settings` | Administrators | `{ "Revision", "Enabled", "MaxPending" (0–50), "SonarrUrl", "SonarrKey", "TmdbToken", "Defaults", "EpisodeCounts", "BazarrUrl", "BazarrKey", "SubtitlesEnabled", "MaxPendingSubtitles" (1–50) }`; an empty key or token keeps the saved one; `EpisodeCounts` is `sonarr` (the default), `tmdb` or `agree`, and left out keeps it; `BazarrUrl`, `SubtitlesEnabled` and `MaxPendingSubtitles` left out (a KasuVideo from before them) keep theirs, and an empty `BazarrUrl` clears it and its key; `400 { "Problems": { name: message } }`. A new address drops the saved key (and, for Sonarr, the defaults). `SubtitlesEnabled` needs Bazarr's address and key and Sonarr's; a save that takes them away without saying `SubtitlesEnabled` turns subtitle requests off. |
 | `DELETE Settings/Keys/Sonarr`, `DELETE Settings/Keys/Tmdb` | Administrators | Forgets a key, which turns requests off (Sonarr's: subtitle requests too). |
-| `DELETE Settings/Keys/Bazarr` | Administrators | After 0.3.0: forgets Bazarr's key, which turns subtitle requests off (series requests stay as they are). Answers the settings. |
+| `DELETE Settings/Keys/Bazarr` | Administrators | From 0.4.0: forgets Bazarr's key, which turns subtitle requests off (series requests stay as they are). Answers the settings. |
 | `GET Settings/Choices` | Administrators, 20 a minute | The saved Sonarr's `{ "Profiles": [{ "Id", "Name" }], "RootFolders": [{ "Path", "Accessible" }] }`. |
 | `POST Check/Sonarr` | Administrators, 10 a minute with the next | `{ "Url", "Key" }`, both or neither (for the saved ones): `{ "Result" }`: `ok`, `not-set`, `refused`, `not-sonarr` (or older than 4) or `unavailable`. |
 | `POST Check/Tmdb` | Administrators | `{ "Token" }`, or nothing for the saved one: `ok`, `not-set`, `refused` or `unavailable`. |
-| `POST Check/Bazarr` | Administrators, 10 a minute with the other checks | After 0.3.0: `{ "Url", "Key" }`, both or neither (`{}`, for the saved ones): `{ "Result" }`: `ok`, `not-set`, `refused` (its 401 or 403), `not-bazarr` (it answers, and not as Bazarr's `system/status` does: other JSON, or a 404) or `unavailable` (no answer, not in time, a 5xx, or one that isn't JSON). |
+| `POST Check/Bazarr` | Administrators, 10 a minute with the other checks | From 0.4.0: `{ "Url", "Key" }`, both or neither (`{}`, for the saved ones): `{ "Result" }`: `ok`, `not-set`, `refused` (its 401 or 403), `not-bazarr` (it answers, and not as Bazarr's `system/status` does: other JSON, or a 404) or `unavailable` (no answer, not in time, a 5xx, or one that isn't JSON). |
 
 Reports of problems with series in the library ([below](#reports)), under `/KasuVideo/Requests/Reports`,
 on and off with series requests:
@@ -135,7 +139,7 @@ on and off with series requests:
 | `POST Queue/{id:guid}/Resolve` | Administrators | `{ "Revision", "Answer" }`: it is fixed; its reporters read the answer (200 characters). |
 | `POST Queue/{id:guid}/Dismiss` | Administrators | `{ "Revision", "Answer" }`: there is nothing to fix. |
 
-After 0.3.0, subtitle requests ([below](#subtitle-requests)): the members' under `/KasuVideo/Subtitles`, the
+From 0.4.0, subtitle requests ([below](#subtitle-requests)): the members' under `/KasuVideo/Subtitles`, the
 administrators' under `/KasuVideo/Subtitles/Admin`; their settings are with series requests' (`Settings`,
 `Check/Bazarr`, `Settings/Keys/Bazarr` above).
 
@@ -414,7 +418,7 @@ and keys and leaves the requests.
 
 ## Subtitle requests
 
-After 0.3.0. Members ask for subtitles in a language for a series, a season or an episode they can see;
+From 0.4.0. Members ask for subtitles in a language for a series, a season or an episode they can see;
 nothing is searched for until an administrator approves. Set up from KasuVideo's page for the companion,
 beside series requests: the address and API key of the server's own **Bazarr** (checked on 1.6.2), and
 Sonarr's (Bazarr knows series and episodes by Sonarr's ids, so only what Sonarr has can be asked for; TMDB
@@ -474,13 +478,13 @@ installed are offered each new version. It needs Jellyfin 10.11 or newer.
 ### By hand
 
 Build it (below), copy the DLL into a folder of its own under the server's plugin folder,
-`<config>/plugins/KasuVideo Companion_0.3.0.0/`, then restart the server. For a server in
+`<config>/plugins/KasuVideo Companion_0.4.0.0/`, then restart the server. For a server in
 Docker (a container named `jellyfin`, config at `/config`):
 
 ```bash
 # Under Git Bash on Windows, stop it rewriting paths first: export MSYS_NO_PATHCONV=1
 docker cp bin/Release/net9.0/Jellyfin.Plugin.KasuVideoCompanion.dll jellyfin:/tmp/c.dll
-docker exec jellyfin sh -c 'mkdir -p "/config/plugins/KasuVideo Companion_0.3.0.0" && mv /tmp/c.dll "/config/plugins/KasuVideo Companion_0.3.0.0/Jellyfin.Plugin.KasuVideoCompanion.dll"'
+docker exec jellyfin sh -c 'mkdir -p "/config/plugins/KasuVideo Companion_0.4.0.0" && mv /tmp/c.dll "/config/plugins/KasuVideo Companion_0.4.0.0/Jellyfin.Plugin.KasuVideoCompanion.dll"'
 docker restart jellyfin
 ```
 

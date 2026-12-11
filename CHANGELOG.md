@@ -6,6 +6,8 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
 ### Added
 - **Subtitle requests through Bazarr**, off until an administrator sets them up (Bazarr's address and
   key, beside Sonarr's; TMDB isn't needed) and turns them on. Members ask for subtitles in a language
