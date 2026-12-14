@@ -48,6 +48,7 @@ public sealed class ProfileServiceTests
     private readonly FakeCommunityLibrary _library = new();
     private readonly FakeProfileLibrary _profiles = new();
     private readonly FakeRequestFile _reviewFile = new();
+    private readonly FakeBackgroundFiles _backgrounds = new();
     private readonly ProfileService _service;
     private ReviewService _reviews = null!;
 
@@ -81,7 +82,7 @@ public sealed class ProfileServiceTests
     {
         var store = new ProfileStore(_file, _clock);
         _reviews = new ReviewService(new ReviewStore(_reviewFile, _clock), new ReviewReportStore(new FakeRequestFile(), _clock), store, new RequestGate(_people), _library, _people, _clock, NullLogger<ReviewService>.Instance);
-        return new(store, new RequestGate(_people), _library, _profiles, _reviews, _clock, NullLogger<ProfileService>.Instance);
+        return new(store, new RequestGate(_people), _library, _profiles, _reviews, _backgrounds, _clock, NullLogger<ProfileService>.Instance);
     }
 
     private static T Ok<T>(RequestResult<T> result)
@@ -301,5 +302,118 @@ public sealed class ProfileServiceTests
         Assert.Equal(new[] { a, d }.Order(), watched.Order());
         Assert.Equal([b], watching);
         Assert.DoesNotContain(c, watched.Concat(watching));
+    }
+
+    // --- A picture of their own as the background ----------------------------------
+    [Fact]
+    public void A_picture_of_their_own_becomes_the_background_in_place_of_the_movie()
+    {
+        Ok(_service.Save(Mika, new ProfileInput(null, Movie, false)));
+        var picture = TestPictures.Png(1600, 900);
+        var view = Ok(_service.Upload(Mika, picture));
+        Assert.Null(view.Background);
+        Assert.True(BackgroundImage.ValidTag(view.BackgroundImage));
+        Assert.Equal(picture, _backgrounds.Files[view.BackgroundImage!]);
+
+        var served = Ok(_service.Background(Rin, Mika, view.BackgroundImage));
+        Assert.Equal(("image/png", view.BackgroundImage), (served.ContentType, served.Tag));
+        Assert.Equal(picture, served.Content);
+        Assert.Equal(view.BackgroundImage, Ok(_service.View(Rin, Mika)).BackgroundImage);
+    }
+
+    [Fact]
+    public void A_new_picture_replaces_the_old_one_whose_tag_is_then_not_found()
+    {
+        var first = Ok(_service.Upload(Mika, TestPictures.Jpeg(800, 600))).BackgroundImage!;
+        var second = Ok(_service.Upload(Mika, TestPictures.Webp("VP8X", 1200, 800))).BackgroundImage!;
+        Assert.NotEqual(first, second);
+        Assert.Equal([first], _backgrounds.Deleted);
+        Assert.Equal([second], _backgrounds.Files.Keys);
+        Assert.Equal("not-found", Error(_service.Background(Rin, Mika, first)));
+        Assert.Equal("image/webp", Ok(_service.Background(Rin, Mika, null)).ContentType);
+    }
+
+    [Fact]
+    public void Saving_keeps_the_picture_unless_a_movie_or_none_is_picked()
+    {
+        var tag = Ok(_service.Upload(Mika, TestPictures.Png(100, 100))).BackgroundImage!;
+
+        // An app that doesn't know of pictures leaves it.
+        Assert.Equal(tag, Ok(_service.Save(Mika, new ProfileInput("Hi!", null, false))).BackgroundImage);
+        Assert.Empty(_backgrounds.Deleted);
+
+        var movie = Ok(_service.Save(Mika, new ProfileInput("Hi!", Series, false)));
+        Assert.Null(movie.BackgroundImage);
+        Assert.Equal(Series, movie.Background?.Id);
+        Assert.Equal([tag], _backgrounds.Deleted);
+        Assert.Equal("not-found", Error(_service.Background(Rin, Mika, null)));
+
+        var other = Ok(_service.Upload(Mika, TestPictures.Png(100, 100))).BackgroundImage!;
+        var none = Ok(_service.Save(Mika, new ProfileInput("Hi!", null, false, KeepUpload: false)));
+        Assert.Null(none.BackgroundImage);
+        Assert.Null(none.Background);
+        Assert.Equal([tag, other], _backgrounds.Deleted);
+        Assert.Empty(_backgrounds.Files);
+    }
+
+    [Fact]
+    public void Only_a_picture_the_rules_allow_is_kept()
+    {
+        var html = "<!DOCTYPE html><script>alert(1)</script>"u8.ToArray();
+        Assert.Equal("bad-image", Error(_service.Upload(Mika, html)));
+        Assert.Equal("bad-image", Error(_service.Upload(Mika, [])));
+        Assert.Equal("bad-image", Error(_service.Upload(Mika, null)));
+        Assert.Equal("bad-image", Error(_service.Upload(Mika, TestPictures.Png(9000, 100))));
+        Assert.Equal("bad-image", Error(_service.Upload(Mika, TestPictures.Png(8000, 8000))));
+        Assert.Equal("image-too-large", Error(_service.Upload(Mika, TestPictures.Png(100, 100, BackgroundImage.MaxBytes + 1))));
+        Assert.Equal("guest-not-allowed", Error(_service.Upload(Guest, TestPictures.Png(100, 100))));
+        Assert.Empty(_backgrounds.Files);
+        Assert.Null(_file.Content);
+    }
+
+    [Fact]
+    public void A_private_profile_still_shows_its_picture_to_members_only()
+    {
+        var tag = Ok(_service.Upload(Mika, TestPictures.Png(100, 100))).BackgroundImage!;
+        Ok(_service.Save(Mika, new ProfileInput(null, null, true)));
+        Assert.Equal(tag, Ok(_service.Background(Rin, Mika, tag)).Tag);
+        Assert.Equal("guest-not-allowed", Error(_service.Background(Guest, Mika, tag)));
+        Assert.Equal("not-found", Error(_service.Background(Rin, Rin, null)));
+        Assert.Equal("not-found", Error(_service.Background(Rin, Guid.NewGuid(), null)));
+    }
+
+    [Fact]
+    public void A_picture_that_cannot_be_kept_changes_nothing()
+    {
+        _backgrounds.Fails = new IOException("disk");
+        Assert.Equal("store-unavailable", Error(_service.Upload(Mika, TestPictures.Png(100, 100))));
+        Assert.Null(_file.Content);
+        _backgrounds.Fails = null;
+
+        // The profile can't be saved: the picture just kept goes again.
+        _file.WriteFails = new IOException("disk");
+        Assert.Equal("store-unavailable", Error(_service.Upload(Mika, TestPictures.Png(100, 100))));
+        Assert.Empty(_backgrounds.Files);
+        Assert.Single(_backgrounds.Deleted);
+    }
+
+    [Fact]
+    public void A_picture_whose_file_is_gone_or_unreadable_is_not_served()
+    {
+        var tag = Ok(_service.Upload(Mika, TestPictures.Png(100, 100))).BackgroundImage!;
+        _backgrounds.Fails = new IOException("disk");
+        Assert.Equal("store-unavailable", Error(_service.Background(Rin, Mika, tag)));
+        _backgrounds.Fails = null;
+        _backgrounds.Files[tag] = "not a picture"u8.ToArray();
+        Assert.Equal("not-found", Error(_service.Background(Rin, Mika, tag)));
+        _backgrounds.Files.Remove(tag);
+        Assert.Equal("not-found", Error(_service.Background(Rin, Mika, tag)));
+    }
+
+    [Fact]
+    public void A_profiles_file_naming_any_other_file_is_not_read()
+    {
+        _file.Text = "{\"Version\":1,\"Content\":[{\"UserId\":\"" + Mika + "\",\"About\":null,\"BackgroundItemId\":null,\"Private\":false,\"WantToWatch\":[],\"Upload\":\"../profiles.json\"}]}";
+        Assert.Equal("store-unavailable", Error(_service.Background(Rin, Mika, null)));
     }
 }

@@ -5,13 +5,14 @@ using Jellyfin.Plugin.KasuVideoCompanion.Community;
 using Jellyfin.Plugin.KasuVideoCompanion.Requests;
 using MediaBrowser.Controller.Net;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Jellyfin.Plugin.KasuVideoCompanion.Api;
 
 /// <summary>
 /// Members' profiles: what they've watched, are watching, want to watch and like, their reviews,
-/// their About me and background. Members see each other's; a guest only a member's card (the
+/// their About me and background (a movie's or series' backdrop, or a picture of their own). Members see each other's; a guest only a member's card (the
 /// one route the guard lets them reach here). Refusals answer <c>{"Error": code}</c>.
 /// </summary>
 [ApiController]
@@ -118,6 +119,50 @@ public class ProfilesController : RequestControllerBase
         return Wait(caller, "profile-save", 20) is { } refusal ? refusal : Answer(_profiles.Save(caller, input));
     }
 
+    /// <summary>For members: a picture of their own as their profile's background: its bytes (a JPEG, a PNG or a WebP, up to 9 MB) are the body, whatever its Content-Type says. It replaces the movie, series or picture they had.</summary>
+    /// <returns>Their profile as it is now, or why not.</returns>
+    [HttpPost("Me/Background")]
+    [Authorize]
+    [RequestSizeLimit(BackgroundImage.MaxBytes + 4096)]
+    public async Task<ActionResult<ProfileView>> Upload()
+    {
+        var caller = await CallerAsync().ConfigureAwait(false);
+        if (Wait(caller, "profile-background", 10) is { } refusal)
+        {
+            return refusal;
+        }
+
+        var content = await BodyAsync(BackgroundImage.MaxBytes).ConfigureAwait(false);
+        return content is null ? Refuse(RequestError.ImageTooLarge) : Answer(_profiles.Upload(caller, content));
+    }
+
+    /// <summary>For members: a member's own background picture. Asked for by its tag (<c>?tag=</c>, the profile's <c>BackgroundImage</c>), it may be kept for good: a new picture has a new tag.</summary>
+    /// <param name="userId">The member.</param>
+    /// <param name="tag">The picture's tag.</param>
+    /// <returns>The picture, or why not.</returns>
+    [HttpGet("{userId:guid}/Background")]
+    [Authorize]
+    public async Task<ActionResult> Background([FromRoute] Guid userId, [FromQuery] string? tag)
+    {
+        var caller = await CallerAsync().ConfigureAwait(false);
+        if (Wait(caller, "profile-background-read", 120) is { } refusal)
+        {
+            return refusal;
+        }
+
+        var result = _profiles.Background(caller, userId, tag);
+        if (result.Error is { } error)
+        {
+            return Refuse(error);
+        }
+
+        // Served as what its bytes are, never sniffed as anything else, and never run as a page.
+        Response.Headers.XContentTypeOptions = "nosniff";
+        Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
+        Response.Headers.CacheControl = tag is null ? "private, no-cache" : "private, max-age=31536000, immutable";
+        return File(result.Value!.Content, result.Value.ContentType);
+    }
+
     /// <summary>For members: whether an item is on their Want to watch.</summary>
     /// <param name="itemId">The item.</param>
     /// <returns>Whether it is, or why not.</returns>
@@ -149,5 +194,36 @@ public class ProfilesController : RequestControllerBase
     {
         var caller = await CallerAsync().ConfigureAwait(false);
         return Wait(caller, "want-change", 30) is { } refusal ? refusal : Answer(_profiles.Unwant(caller, itemId));
+    }
+
+    /// <summary>The request's body, or null when it is longer than <paramref name="max"/> bytes (it is read no further).</summary>
+    private async Task<byte[]?> BodyAsync(int max)
+    {
+        if (Request.ContentLength > max)
+        {
+            return null;
+        }
+
+        using var body = new MemoryStream();
+        var chunk = new byte[81920];
+        try
+        {
+            int read;
+            while ((read = await Request.Body.ReadAsync(chunk, HttpContext.RequestAborted).ConfigureAwait(false)) > 0)
+            {
+                if (body.Length + read > max)
+                {
+                    return null;
+                }
+
+                body.Write(chunk, 0, read);
+            }
+        }
+        catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return null;
+        }
+
+        return body.ToArray();
     }
 }

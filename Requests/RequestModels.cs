@@ -22,6 +22,12 @@ public sealed record RequestError(string Code)
     /// <summary>A profile's About is too long, or its background isn't a movie or series they can see.</summary>
     public static readonly RequestError BadProfile = new("bad-profile");
 
+    /// <summary>Not a JPEG, a PNG or a WebP the rules allow (too wide or too tall, or unreadable).</summary>
+    public static readonly RequestError BadImage = new("bad-image");
+
+    /// <summary>A picture heavier than the rules allow.</summary>
+    public static readonly RequestError ImageTooLarge = new("image-too-large");
+
     /// <summary>That profile's lists are kept private by its owner.</summary>
     public static readonly RequestError PrivateProfile = new("private-profile");
 

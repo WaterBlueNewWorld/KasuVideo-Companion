@@ -18,7 +18,8 @@ public sealed record WantedItem(Guid ItemId, DateTime Added);
 /// <param name="BackgroundItemId">The movie or series whose backdrop is their profile's background, or null.</param>
 /// <param name="Private">Whether their lists are for them alone.</param>
 /// <param name="WantToWatch">What they want to watch, newest first.</param>
-public sealed record Profile(Guid UserId, string? About, Guid? BackgroundItemId, bool Private, WantedItem[] WantToWatch)
+/// <param name="Upload">The tag of a picture of their own as the background (<see cref="IBackgroundFiles"/>), or null. Never with <paramref name="BackgroundItemId"/>.</param>
+public sealed record Profile(Guid UserId, string? About, Guid? BackgroundItemId, bool Private, WantedItem[] WantToWatch, string? Upload = null)
 {
     /// <summary>An empty profile for <paramref name="userId"/>.</summary>
     /// <param name="userId">Whose.</param>
@@ -28,9 +29,10 @@ public sealed record Profile(Guid UserId, string? About, Guid? BackgroundItemId,
 
 /// <summary>What a member changes of their profile.</summary>
 /// <param name="About">Their About me (up to <see cref="ProfileRules.MaxAbout"/> characters), or null.</param>
-/// <param name="BackgroundItemId">A movie or series they can see, or null for none.</param>
+/// <param name="BackgroundItemId">A movie or series they can see, or null for none. One replaces their own picture.</param>
 /// <param name="Private">Whether their lists are for them alone.</param>
-public sealed record ProfileInput(string? About, Guid? BackgroundItemId, bool Private);
+/// <param name="KeepUpload">Without a <paramref name="BackgroundItemId"/>: whether their own picture stays the background (the default, so an app that doesn't know of pictures never deletes one) or goes (false: no background at all).</param>
+public sealed record ProfileInput(string? About, Guid? BackgroundItemId, bool Private, bool KeepUpload = true);
 
 /// <summary>What profiles allow on this server.</summary>
 /// <param name="Enabled">Always true: profiles are there with the companion.</param>
@@ -64,7 +66,8 @@ public sealed record ProfileCounts(int? Watched, int? Watching, int? WantToWatch
 /// <param name="Private">Whether their lists are for them alone.</param>
 /// <param name="IsMe">Whether it's the one looking's own.</param>
 /// <param name="Counts">How many each list holds.</param>
-public sealed record ProfileView(Guid UserId, string UserName, string? ImageTag, string? About, CommunityItem? Background, bool Private, bool IsMe, ProfileCounts Counts);
+/// <param name="BackgroundImage">The tag of their own picture behind it (<c>GET …/{UserId}/Background?tag=</c>), or null.</param>
+public sealed record ProfileView(Guid UserId, string UserName, string? ImageTag, string? About, CommunityItem? Background, bool Private, bool IsMe, ProfileCounts Counts, string? BackgroundImage = null);
 
 /// <summary>A page of one of a profile's lists.</summary>
 /// <param name="Items">The page.</param>
@@ -143,7 +146,8 @@ public sealed class ProfileStore
     /// <param name="clock">The time.</param>
     public ProfileStore(IRequestFile file, TimeProvider clock) =>
         _saved = new SavedState<Profile[]>(file, clock, Version, [], profiles =>
-            profiles.All(p => p is not null && p.WantToWatch is not null && p.WantToWatch.All(w => w is not null))
+            profiles.All(p => p is not null && p.WantToWatch is not null && p.WantToWatch.All(w => w is not null)
+                && (p.Upload is null || BackgroundImage.ValidTag(p.Upload)))
             && profiles.Select(p => p.UserId).Distinct().Count() == profiles.Length);
 
     /// <summary>User <paramref name="userId"/>'s profile, or an empty one.</summary>
@@ -172,8 +176,9 @@ public sealed class ProfileStore
 
 /// <summary>
 /// Members' profiles: what they've watched, are watching, want to watch and like, their reviews,
-/// their About me and a background. Members see each other's (the lists only when their owner
-/// hasn't kept them private); a guest sees only the card. Nothing here leaves the server.
+/// their About me and a background (a movie's or series' backdrop, or a picture of their own).
+/// Members see each other's (the lists only when their owner hasn't kept them private); a guest
+/// sees only the card. Nothing here leaves the server.
 /// </summary>
 public sealed class ProfileService
 {
@@ -188,6 +193,7 @@ public sealed class ProfileService
     private readonly ICommunityLibrary _library;
     private readonly IProfileLibrary _profiles;
     private readonly ReviewService _reviews;
+    private readonly IBackgroundFiles _backgrounds;
     private readonly TimeProvider _clock;
     private readonly ILogger<ProfileService> _logger;
     private readonly ConcurrentDictionary<Guid, (DateTime At, ProfileLists Lists)> _lists = new();
@@ -198,15 +204,17 @@ public sealed class ProfileService
     /// <param name="library">What can be seen.</param>
     /// <param name="profiles">The users and their lists.</param>
     /// <param name="reviews">The ratings.</param>
+    /// <param name="backgrounds">Members' own background pictures.</param>
     /// <param name="clock">The time.</param>
     /// <param name="logger">The log (never a profile's text).</param>
-    public ProfileService(ProfileStore store, RequestGate gate, ICommunityLibrary library, IProfileLibrary profiles, ReviewService reviews, TimeProvider clock, ILogger<ProfileService> logger)
+    public ProfileService(ProfileStore store, RequestGate gate, ICommunityLibrary library, IProfileLibrary profiles, ReviewService reviews, IBackgroundFiles backgrounds, TimeProvider clock, ILogger<ProfileService> logger)
     {
         _store = store;
         _gate = gate;
         _library = library;
         _profiles = profiles;
         _reviews = reviews;
+        _backgrounds = backgrounds;
         _clock = clock;
         _logger = logger;
     }
@@ -307,7 +315,7 @@ public sealed class ProfileService
         _profiles.Person(userId) is not { Listed: true } ? (_gate.Member(caller) is { Error: { } error } ? error : RequestError.NotFound)
         : _reviews.ByUser(caller, userId, start, limit);
 
-    /// <summary>For members: changes their own profile.</summary>
+    /// <summary>For members: changes their own profile. A movie or series as the background, or none, deletes their own picture.</summary>
     /// <param name="caller">Whose.</param>
     /// <param name="input">The About, the background and whether the lists are private.</param>
     /// <returns>Their profile as it is now, or why not.</returns>
@@ -335,8 +343,113 @@ public sealed class ProfileService
         }
 
         var backgroundId = input.BackgroundItemId is { } id && id != Guid.Empty ? id : (Guid?)null;
-        return Write(() => _store.Update(caller, old => old with { About = about, BackgroundItemId = backgroundId, Private = input.Private }))
-            .Then(profile => ViewOf(caller, person, profile));
+        var keep = backgroundId is null && input.KeepUpload;
+        string? dropped = null;
+        return Write(() => _store.Update(caller, old =>
+            {
+                dropped = keep ? null : old.Upload;
+                return old with { About = about, BackgroundItemId = backgroundId, Private = input.Private, Upload = keep ? old.Upload : null };
+            }))
+            .Then(profile =>
+            {
+                Forget(dropped);
+                return ViewOf(caller, person, profile);
+            });
+    }
+
+    /// <summary>For members: a picture of their own as their profile's background, in place of the movie or series, or the picture, they had.</summary>
+    /// <param name="caller">Whose.</param>
+    /// <param name="content">The picture's bytes: a JPEG, a PNG or a WebP the rules allow (<see cref="BackgroundImage"/>).</param>
+    /// <returns>Their profile as it is now, or why not.</returns>
+    public RequestResult<ProfileView> Upload(Guid caller, byte[]? content)
+    {
+        if (_gate.Member(caller) is { Error: { } error })
+        {
+            return error;
+        }
+
+        if (_profiles.Person(caller) is not { } person)
+        {
+            return RequestError.NoUser;
+        }
+
+        if (content is { Length: > BackgroundImage.MaxBytes })
+        {
+            return RequestError.ImageTooLarge;
+        }
+
+        if (content is null || BackgroundImage.Allowed(content) is null)
+        {
+            return RequestError.BadImage;
+        }
+
+        var tag = BackgroundImage.NewTag();
+        try
+        {
+            _backgrounds.Save(tag, content);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(e, "A profile's background couldn't be saved");
+            return RequestError.StoreUnavailable;
+        }
+
+        string? previous = null;
+        var saved = Write(() => _store.Update(caller, old =>
+        {
+            previous = old.Upload;
+            return old with { BackgroundItemId = null, Upload = tag };
+        }));
+        if (saved.Error is { } failed)
+        {
+            Forget(tag);
+            return failed;
+        }
+
+        Forget(previous);
+        return ViewOf(caller, person, saved.Value!);
+    }
+
+    /// <summary>For members: member <paramref name="userId"/>'s own background picture, whether or not their lists are private (as their About me).</summary>
+    /// <param name="caller">Who looks.</param>
+    /// <param name="userId">Whose.</param>
+    /// <param name="tag">The picture's tag, when asked for by it: a picture since replaced is then not found.</param>
+    /// <returns>The picture, or why not.</returns>
+    public RequestResult<ProfileBackground> Background(Guid caller, Guid userId, string? tag)
+    {
+        if (_gate.Member(caller) is { Error: { } error })
+        {
+            return error;
+        }
+
+        if (_profiles.Person(userId) is not { Listed: true })
+        {
+            return RequestError.NotFound;
+        }
+
+        return Read<ProfileBackground>(() =>
+        {
+            var upload = _store.Of(userId).Upload;
+            if (upload is null || (tag is not null && tag != upload))
+            {
+                return RequestError.NotFound;
+            }
+
+            byte[]? content;
+            try
+            {
+                content = _backgrounds.Read(upload);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(e, "A profile's background couldn't be read");
+                return RequestError.StoreUnavailable;
+            }
+
+            return content is not null && BackgroundImage.Allowed(content) is { } shape
+                ? new ProfileBackground(content, BackgroundImage.ContentType(shape.Format), upload)
+                : RequestError.NotFound;
+        });
     }
 
     /// <summary>For members: whether <paramref name="itemId"/> is on their Want to watch.</summary>
@@ -462,7 +575,26 @@ public sealed class ProfileService
                 Count(ProfileList.WantToWatch),
                 Count(ProfileList.Favorites),
                 reviews.Value?.Total,
-                watched?.Count(i => i.Kind == CommunityKind.Series)));
+                watched?.Count(i => i.Kind == CommunityKind.Series)),
+            profile.Upload);
+    }
+
+    /// <summary>Deletes picture <paramref name="tag"/>, when there is one; a file left behind is only logged.</summary>
+    private void Forget(string? tag)
+    {
+        if (tag is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _backgrounds.Delete(tag);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(e, "An old profile background couldn't be deleted");
+        }
     }
 
     /// <summary>One of user <paramref name="ownerId"/>'s lists, of what <paramref name="viewerId"/> can see.</summary>

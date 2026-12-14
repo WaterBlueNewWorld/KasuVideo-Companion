@@ -95,12 +95,14 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             TimeProvider.System,
             services.GetRequiredService<ILogger<ReviewService>>()));
         serviceCollection.AddSingleton<IProfileLibrary, JellyfinProfileLibrary>();
+        serviceCollection.AddSingleton<IBackgroundFiles>(_ => new BackgroundFiles(Plugin.Instance!.DataFolderPath));
         serviceCollection.AddSingleton<ProfileService>(services => new ProfileService(
             services.GetRequiredService<ProfileStore>(),
             services.GetRequiredService<RequestGate>(),
             services.GetRequiredService<ICommunityLibrary>(),
             services.GetRequiredService<IProfileLibrary>(),
             services.GetRequiredService<ReviewService>(),
+            services.GetRequiredService<IBackgroundFiles>(),
             TimeProvider.System,
             services.GetRequiredService<ILogger<ProfileService>>()));
     }

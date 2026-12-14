@@ -454,7 +454,7 @@ public class RequestConfigTests
         { "Profiles", "GET Status" }, { "Profiles", "GET " }, { "Profiles", "GET {userId:guid}/Card" }, { "Profiles", "GET {userId:guid}" },
         { "Profiles", "GET {userId:guid}/Items" }, { "Profiles", "GET {userId:guid}/Reviews" }, { "Profiles", "PUT Me" },
         { "Profiles", "GET Me/WantToWatch/{itemId:guid}" }, { "Profiles", "PUT Me/WantToWatch/{itemId:guid}" },
-        { "Profiles", "DELETE Me/WantToWatch/{itemId:guid}" },
+        { "Profiles", "DELETE Me/WantToWatch/{itemId:guid}" }, { "Profiles", "POST Me/Background" }, { "Profiles", "GET {userId:guid}/Background" },
     };
 
     private static Type[] Controllers => typeof(RequestControllerBase).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(RequestControllerBase))).ToArray();
@@ -599,7 +599,7 @@ public class RequestConfigTests
         foreach (var error in errors)
         {
             var status = RequestControllerBase.StatusOf(error);
-            Assert.True(status is 400 or 403 or 404 or 409 or 422 or 424 or 429 or 503, $"{error.Code}: {status}");
+            Assert.True(status is 400 or 403 or 404 or 409 or 413 or 422 or 424 or 429 or 503, $"{error.Code}: {status}");
         }
 
         Assert.Equal(424, RequestControllerBase.StatusOf(RequestError.TmdbUnavailable));
@@ -607,6 +607,8 @@ public class RequestConfigTests
         Assert.Equal(424, RequestControllerBase.StatusOf(RequestError.BazarrUnavailable));
         Assert.Equal(400, RequestControllerBase.StatusOf(RequestError.UnknownLanguage));
         Assert.Equal(422, RequestControllerBase.StatusOf(RequestError.NoEpisodes));
+        Assert.Equal(400, RequestControllerBase.StatusOf(RequestError.BadImage));
+        Assert.Equal(413, RequestControllerBase.StatusOf(RequestError.ImageTooLarge));
     }
 
     /// <summary>What is logged.</summary>
