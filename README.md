@@ -156,10 +156,10 @@ administrators' under `/KasuVideo/Subtitles/Admin`; their settings are with seri
 
 What is `null` is left out of an answer. A decision names the `Revision` it was made on. Refusals
 answer `{ "Error": code }`: `off`, `no-user`, `guest-not-allowed`, `not-admin` (403); `bad-seasons`,
-`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language` (400); `not-found` (404); `already-requested`,
+`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language`, `bad-review` (400); `not-found` (404); `already-requested`,
 `seasons-taken`, `already-available`, `already-reported`, `nothing-to-do`, `not-in-sonarr`, `too-many`, `state`, `changed`,
 `requester-gone` (409);
-`not-requestable`, `not-reportable`, `no-episodes` (422);
+`not-requestable`, `not-reportable`, `no-episodes`, `not-rateable` (422);
 `tmdb-unavailable`, `sonarr-unavailable`, `bazarr-unavailable` (424, whatever they answered: a 401 of theirs would look like
 the end of the caller's own session); `too-many-requests` (429, with `Retry-After`);
 `store-unavailable` (503).
@@ -463,7 +463,7 @@ been gone for five minutes. Guests never ask.
 
 ## Ratings and reviews
 
-From the next version (capability `reviews`). Members rate the movies, series and seasons they can see,
+From the next version (capability `reviews`), all under `/KasuVideo/Reviews`. Members rate the movies, series and seasons they can see,
 from 0 to 5 whole stars, with a review if they like (50 to 700 characters), and read everyone's. Kept in
 `reviews.json` on this server alone: nothing reaches Jellyfin's item metadata (its community and critic
 ratings stay the providers'), nor TMDB, TheTVDB, MyAnimeList or any other service. Always on; guests and API
@@ -471,11 +471,11 @@ keys can't use it.
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /KasuVideo/Reviews/Status` | Members | `{ "Enabled": true, "MinLength": 50, "MaxLength": 700, "MaxStars": 5 }`. |
-| `GET /KasuVideo/Reviews/Items/{id}?startIndex=&limit=` | Members | `{ "ItemId", "Average", "Count", "Stars": [six counts, 0 to 5 stars], "Mine", "Reviews", "TotalReviews" }`: the average to a tenth (left out before anyone rated it), the caller's own rating, and a page (1 to 50, 20 by default) of the ratings that have a review, newest first. Each is `{ "Id", "UserId", "UserName", "ItemId", "Stars", "Text", "Created", "Edited" }`. |
-| `PUT /KasuVideo/Reviews/Items/{id}/Mine` | Members | `{ "Stars", "Text" }` rates the item, or changes the caller's rating of it (one each); answers it as saved. No text, or only spaces, is a rating alone. |
-| `DELETE /KasuVideo/Reviews/Items/{id}/Mine` | Members | Deletes the caller's rating; one already gone counts as deleted. `204`. |
-| `DELETE /KasuVideo/Reviews/{reviewId}` | Administrators | Deletes anyone's rating. `204`, or `404 not-found`. |
+| `GET Status` | Members, 60 a minute | `{ "Enabled": true, "MinLength": 50, "MaxLength": 700, "MaxStars": 5 }`. A companion without ratings answers 404. |
+| `GET Items/{itemId:guid}` | Members, 120 a minute | `?startIndex=&limit=`: `{ "ItemId", "Average", "Count", "Stars": [six counts, 0 to 5 stars], "Mine", "Reviews", "TotalReviews" }`: the average to a tenth (left out before anyone rated it), the caller's own rating, and a page (1 to 50, 20 by default) of the ratings that have a review, newest first. Each is `{ "Id", "UserId", "UserName", "ItemId", "Stars", "Text", "Created", "Edited" }`. |
+| `PUT Items/{itemId:guid}/Mine` | Members, 20 a minute | `{ "Stars", "Text" }` rates the item, or changes the caller's rating of it (one each); answers it as saved. No text, or only spaces, is a rating alone. |
+| `DELETE Items/{itemId:guid}/Mine` | Members, 20 a minute | Deletes the caller's rating; one already gone counts as deleted. `204`. |
+| `DELETE {reviewId:guid}` | Administrators, 30 a minute | Deletes anyone's rating. `204`, or `404 not-found`. |
 
 - **What can be rated:** a movie, a series or a season the caller can see (libraries and parental control,
   as Jellyfin decides); one they can't see answers `404 not-found`, as if it weren't there; anything else
@@ -486,8 +486,7 @@ keys can't use it.
   allowed, is `400 bad-review`.
 - **Someone whose account is gone** counts no more: their ratings are left out of the average and the
   reviews. Their names are read from Jellyfin each time, so a renamed user's reviews follow.
-- Sixty status reads, 120 item reads, 20 saves and 20 deletions a minute per member (`429`, with
-  `Retry-After`). A `reviews.json` that can't be read is never written over: `503 store-unavailable` until
+- Over those limits, `429` with `Retry-After`. A `reviews.json` that can't be read is never written over: `503 store-unavailable` until
   it can.
 
 ## Installing
