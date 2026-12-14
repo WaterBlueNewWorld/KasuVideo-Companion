@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 WaterBlueNewWorld
 
+using Jellyfin.Plugin.KasuVideoCompanion.Community;
 using Jellyfin.Plugin.KasuVideoCompanion.Guests;
 using Jellyfin.Plugin.KasuVideoCompanion.Requests;
 using MediaBrowser.Common.Net;
@@ -70,6 +71,23 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
 
         RegisterRequests(serviceCollection);
         RegisterSubtitles(serviceCollection);
+        RegisterCommunity(serviceCollection);
+    }
+
+    /// <summary>
+    /// Ratings and reviews of movies, series and seasons, kept in a file of their own
+    /// (<c>reviews.json</c>) and never handed to Jellyfin's metadata or any other service.
+    /// </summary>
+    private static void RegisterCommunity(IServiceCollection serviceCollection)
+    {
+        serviceCollection.AddSingleton<ICommunityLibrary, JellyfinCommunityLibrary>();
+        serviceCollection.AddSingleton<ReviewService>(services => new ReviewService(
+            new ReviewStore(new RequestFile(Path.Combine(Plugin.Instance!.DataFolderPath, ReviewStore.FileName)), TimeProvider.System),
+            services.GetRequiredService<RequestGate>(),
+            services.GetRequiredService<ICommunityLibrary>(),
+            services.GetRequiredService<IRequestPeople>(),
+            TimeProvider.System,
+            services.GetRequiredService<ILogger<ReviewService>>()));
     }
 
     /// <summary>
