@@ -60,7 +60,7 @@ public class CompanionController : ControllerBase
     /// server when a pass ends (its address among the settings), series requests, the playback
     /// settings for everyone, and subtitle requests through Bazarr.
     /// </summary>
-    public static readonly IReadOnlyList<string> Capabilities = ["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests", "playbackSettings", "subtitleRequests", "reviews"];
+    public static readonly IReadOnlyList<string> Capabilities = ["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests", "playbackSettings", "subtitleRequests", "reviews", "profiles"];
 
     /// <summary>
     /// The companion's version and contract, so KasuVideo knows it is there, and the playback

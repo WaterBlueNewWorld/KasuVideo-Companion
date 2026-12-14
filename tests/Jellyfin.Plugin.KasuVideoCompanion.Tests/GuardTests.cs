@@ -149,6 +149,14 @@ public class GuestAccessRulesTests
         Assert.Equal(GuestAccessRules.NotAllowed, Ask("Guests", "EndInvite", ns: Companion).Error);
         Assert.Equal(GuestVerdict.Allow, Ask("Companion", "Info", ns: Companion));
         Assert.Equal(GuestVerdict.Allow, Ask("Settings", "GetRoomSettings", ns: Companion));
+        // A member's card in a room; nothing else of profiles.
+        Assert.Equal(GuestVerdict.Allow, Ask("Profiles", "Card", ns: Companion));
+        foreach (var action in new[] { "View", "Items", "Reviews", "Find", "Save", "Want", "Unwant", "Wanted", "Status" })
+        {
+            Assert.Equal(GuestAccessRules.NotAllowed, Ask("Profiles", action, ns: Companion).Error);
+        }
+
+        Assert.Equal(GuestAccessRules.NotAllowed, Ask("Reviews", "ForItem", ns: Companion).Error);
         Assert.Equal(GuestAccessRules.NotAllowed, Ask("Guests", "CreateInvite", ns: Companion).Error);
         Assert.Equal(GuestAccessRules.NotAllowed, Ask("Guests", "Status", ns: Companion).Error);
         Assert.Equal(GuestAccessRules.NotAllowed, Ask("Settings", "GetSettings", ns: Companion).Error);

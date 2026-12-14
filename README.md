@@ -50,7 +50,7 @@ All under the server's base URL (for example `/jellyfin`, if the server has that
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, from 0.3.0 `seriesRequests` and `playbackSettings`, from 0.4.0 `subtitleRequests`, and from the next version `reviews`. From 0.3.0 it also has `Playback`: `{ "SpeedTest", "HeavyH264", "PictureInPicture" }` ([Playback for everyone](#playback-for-everyone)). |
+| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, from 0.3.0 `seriesRequests` and `playbackSettings`, from 0.4.0 `subtitleRequests`, and from the next version `reviews` and `profiles`. From 0.3.0 it also has `Playback`: `{ "SpeedTest", "HeavyH264", "PictureInPicture" }` ([Playback for everyone](#playback-for-everyone)). |
 | `GET /KasuVideo/Companion/Manifests` | Any signed-in user | `{ "Manifests": [{ "PluginId", "PluginName", "PluginVersion", "Page", "Manifest" }] }`: the manifest of every **active** plugin, read from the plugin's own resources. A page that isn't JSON is left out and logged (without its content). |
 | `GET /KasuVideo/Companion/Implementations` | Administrators (`RequiresElevation`) | `{ "Plugins": [{ "Id", "Name", "Version", "Status", "Interfaces": [{ "Interface", "Name", "Types" }], "Routes" }] }`: for every plugin, the Jellyfin interfaces its public types implement and the API routes its controllers add. |
 
@@ -155,10 +155,10 @@ administrators' under `/KasuVideo/Subtitles/Admin`; their settings are with seri
 | `POST Queue/{id:guid}/Retry` (`/KasuVideo/Subtitles/Admin`) | Administrators | `{ "Revision" }`, of a `failed`, `partly` or `nothing` one: the episodes not found are `pending` again, and it is searched for in its turn. |
 
 What is `null` is left out of an answer. A decision names the `Revision` it was made on. Refusals
-answer `{ "Error": code }`: `off`, `no-user`, `guest-not-allowed`, `not-admin` (403); `bad-seasons`,
-`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language`, `bad-review` (400); `not-found` (404); `already-requested`,
+answer `{ "Error": code }`: `off`, `no-user`, `guest-not-allowed`, `not-admin`, `private-profile` (403); `bad-seasons`,
+`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language`, `bad-review`, `bad-profile` (400); `not-found` (404); `already-requested`,
 `seasons-taken`, `already-available`, `already-reported`, `nothing-to-do`, `not-in-sonarr`, `too-many`, `state`, `changed`,
-`requester-gone` (409);
+`requester-gone`, `list-full` (409);
 `not-requestable`, `not-reportable`, `no-episodes`, `not-rateable` (422);
 `tmdb-unavailable`, `sonarr-unavailable`, `bazarr-unavailable` (424, whatever they answered: a 401 of theirs would look like
 the end of the caller's own session); `too-many-requests` (429, with `Retry-After`);
@@ -489,6 +489,41 @@ keys can't use it.
 - Over those limits, `429` with `Retry-After`. A `reviews.json` that can't be read is never written over: `503 store-unavailable` until
   it can.
 
+## Profiles
+
+From the next version (capability `profiles`), all under `/KasuVideo/Profiles`. Each member has a profile:
+what they have watched, what they are watching, what they want to watch, their reviews, their favourites,
+an About me and a background. Members see each other's; guests see only a member's card (in a Watch together
+room), and have no profile themselves, nor do disabled accounts. The About, the background, Want to watch and
+whether the lists are private are kept in `profiles.json` on this server alone; the rest is Jellyfin's own
+(what was played, the favourites) or the ratings' (`reviews.json`).
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET Status` | Members, 60 a minute | `{ "Enabled": true, "MaxAbout": 1000, "MaxWantToWatch": 500 }`. A companion without profiles answers 404. |
+| `GET` (no more path) | Members, 60 a minute | `?name=` (1–100 characters): `{ "Users": [{ "UserId", "UserName", "ImageTag" }] }`, up to 20 members whose name holds it, ignoring case: the same name first, then those that begin with it, then by name. Never a guest or a disabled account. |
+| `GET {userId:guid}/Card` | Anyone signed in, guests too | `{ "UserId", "UserName", "ImageTag", "SeriesWatched", "ReviewsWritten" }`: the card Watch together shows. `SeriesWatched` is left out when the member keeps their lists private. |
+| `GET {userId:guid}` | Members, 60 a minute | `{ "UserId", "UserName", "ImageTag", "About", "Background", "Private", "IsMe", "Counts": { "Watched", "Watching", "WantToWatch", "Favorites", "Reviews", "SeriesWatched" } }`. `Background` is an item (below) when the caller can see it. With private lists, only their owner gets the lists' counts. |
+| `GET {userId:guid}/Items` | Members, 120 a minute | `?list=watched`, `watching`, `wantToWatch` or `favorites` `&startIndex=&limit=` (1–50, 24 by default): `{ "Items", "Total" }`, of what the caller can see. `403 private-profile` when the lists are private and the caller isn't their owner. |
+| `GET {userId:guid}/Reviews` | Members, 120 a minute | `?startIndex=&limit=`: `{ "Reviews": [{ "Review", "Item" }], "Total" }`, the member's ratings with a review, newest first, of what the caller can see; `Review` as in `Reviews/Items/{id}`. |
+| `PUT Me` | Members, 20 a minute | `{ "About", "BackgroundItemId", "Private" }`: the caller's About me (up to 1000 characters, kept as reviews are; empty is none), a movie or series they can see whose backdrop is their background (none when left out or empty), and whether their lists are theirs alone. Answers the profile as `GET {userId:guid}` does. |
+| `GET Me/WantToWatch/{itemId:guid}` | Members, 120 a minute | `{ "Listed" }`: whether the item is on the caller's Want to watch. |
+| `PUT Me/WantToWatch/{itemId:guid}` | Members, 30 a minute | Puts a movie or series they can see on it, first (`404 not-found` for one they can't, `422 not-rateable` for anything else; up to 500, then `409 list-full`). Already there stays where it is. `{ "Listed": true }`. |
+| `DELETE Me/WantToWatch/{itemId:guid}` | Members, 30 a minute | Takes it off; not there counts as taken off. `{ "Listed": false }`. |
+
+An item is `{ "Id", "Kind", "Name", "SeriesName", "SeriesId", "SeasonNumber", "Year", "Rateable" }`; `Kind` is
+`Movie`, `Series`, `Season` or `Other`.
+
+- **The lists.** *Watched* holds the movies the member played and the series whose every episode they played
+  (the specials aside: a series of specials alone needs them all); *Watching*, the series they played some of.
+  *Favorites* are the movies and series they marked. All come from what the member can see, then are narrowed
+  to what the caller can see, by name; they are worked out at most once a minute per member.
+- **Private lists** hide Watched, Watching, Want to watch and Favorites (and their counts, and the card's
+  series) from everyone but their owner. The About, the background and the reviews stay: reviews are on the
+  items' pages anyway.
+- Over those limits, `429` with `Retry-After`. A `profiles.json` that can't be read is never written over:
+  `503 store-unavailable` until it can.
+
 ## Installing
 
 ### From its plugin repository
@@ -561,7 +596,8 @@ out). CI runs it on every push to `main`.
 | `Api/RequestsController.cs`, `Api/RequestAdminController.cs` | Series requests' routes, for members and for administrators (the settings of subtitle requests too). |
 | `Api/SubtitlesController.cs`, `Api/SubtitleAdminController.cs` | Subtitle requests' routes, for members and for administrators. |
 | `Api/ReviewsController.cs` | Ratings and reviews' routes. |
-| `Community/` | Ratings and reviews: the rules and the store (`Reviews.cs`: `ReviewRules`, `ReviewStore`, `ReviewService`) and the library as they see it (`CommunityLibrary.cs`). |
+| `Api/ProfilesController.cs` | Profiles' routes. |
+| `Community/` | Ratings and reviews: the rules and the store (`Reviews.cs`: `ReviewRules`, `ReviewStore`, `ReviewService`) and the library as they see it (`CommunityLibrary.cs`). Profiles: the rules, the store and the service (`Profiles.cs`), and the users and their lists (`ProfileLibrary.cs`: `SeriesProgress` decides what is watched). |
 | `Configuration/` | The settings (`PluginConfiguration`), their ranges (`SettingsBounds`) and the playback settings' choices (`PlaybackChoices`). |
 | `Guests/` | Guest passes: the rules (`GuestPassService`), the store, codes, names, the guest policy, the provider that refuses passwords, Jellyfin's side (`JellyfinGuestAccounts`), the two scheduled tasks (`GuestPassCleanupTask`, `LeftoverGuestAccountsTask`), the visitors' rate limit, the guard (`GuestGuard`, `GuestAccessRules`, `GroupTracker`, `GroupRecorder`, `GuestStalls`), the end of every pass when the server stops (`GuestPassesOnStop`), and the notices to the rooms server (`EndNotices`, signed with `NoticeKey`). |
 | `Requests/` | Series requests: the rules (`RequestService`, `RequestGate`, `ParentalRules`), what is saved (`SavedState`, `RequestStore`, `RequestConfigService`), TMDB (`TmdbClient`, `RequestCatalogue`) and Sonarr (`SonarrClient`) behind one careful HTTP client (`OutsideJson`), sending (`SendWorker`, `SendService`), arriving (`Reconciler`, `ReconcileService`, `JellyfinRequestLibrary`) and what is told to whom (`RequestDesk`). Subtitle requests: the rules and store (`SubtitleService`, `SubtitleRequest`), Bazarr (`BazarrClient`), what is told to whom (`SubtitleDesk`), the search (`SubtitleWorker`, `SubtitleSearchService`) and Jellyfin's side (`JellyfinSubtitleLibrary`). |
