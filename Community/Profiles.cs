@@ -43,7 +43,7 @@ public sealed record ProfileStatus(bool Enabled, int MaxAbout, int MaxWantToWatc
 /// <param name="UserName">Their name.</param>
 /// <param name="ImageTag">Their picture's tag, or null.</param>
 /// <param name="SeriesWatched">How many series they've watched; null when their lists are private.</param>
-/// <param name="ReviewsWritten">How many reviews they've written; null when they can't be read.</param>
+/// <param name="ReviewsWritten">How many reviews they've written; null when they can't be read, or their profile is private (their reviews are anonymous).</param>
 public sealed record ProfileCard(Guid UserId, string UserName, string? ImageTag, int? SeriesWatched, int? ReviewsWritten);
 
 /// <summary>How many each list holds, as the one looking sees them; null for a private one.</summary>
@@ -51,7 +51,7 @@ public sealed record ProfileCard(Guid UserId, string UserName, string? ImageTag,
 /// <param name="Watching">Series being watched.</param>
 /// <param name="WantToWatch">Movies and series they want to watch.</param>
 /// <param name="Favorites">Their favourites.</param>
-/// <param name="Reviews">Their reviews.</param>
+/// <param name="Reviews">Their reviews; null for a private profile too (its reviews are anonymous).</param>
 /// <param name="SeriesWatched">The series among the watched.</param>
 public sealed record ProfileCounts(int? Watched, int? Watching, int? WantToWatch, int? Favorites, int? Reviews, int? SeriesWatched);
 
@@ -237,7 +237,7 @@ public sealed class ProfileService
         {
             var profile = _store.Of(userId);
             var open = !profile.Private || caller == userId;
-            return new ProfileCard(person.Id, person.Name, person.ImageTag, open ? ListsOf(userId)?.SeriesWatched : null, _reviews.Written(userId));
+            return new ProfileCard(person.Id, person.Name, person.ImageTag, open ? ListsOf(userId)?.SeriesWatched : null, open ? _reviews.Written(userId) : null);
         });
     }
 

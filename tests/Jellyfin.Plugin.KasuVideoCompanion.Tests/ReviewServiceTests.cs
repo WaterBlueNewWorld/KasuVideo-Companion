@@ -36,6 +36,8 @@ public sealed class ReviewServiceTests
 
     private readonly FakeClock _clock = new();
     private readonly FakeRequestFile _file = new();
+    private readonly FakeRequestFile _reportFile = new();
+    private readonly FakeRequestFile _profileFile = new();
     private readonly FakeRequestPeople _people = new();
     private readonly FakeCommunityLibrary _library = new();
     private readonly ReviewService _reviews;
@@ -53,7 +55,11 @@ public sealed class ReviewServiceTests
         _reviews = Open();
     }
 
-    private ReviewService Open() => new(new ReviewStore(_file, _clock), new RequestGate(_people), _library, _people, _clock, NullLogger<ReviewService>.Instance);
+    private ReviewService Open() => new(new ReviewStore(_file, _clock), new ReviewReportStore(_reportFile, _clock), new ProfileStore(_profileFile, _clock), new RequestGate(_people), _library, _people, _clock, NullLogger<ReviewService>.Instance);
+
+    /// <summary>Mika keeps her profile private, as the profiles' page saves it.</summary>
+    private void MikaKeepsPrivate() =>
+        new ProfileStore(_profileFile, _clock).Update(Mika, p => p with { Private = true });
 
     private static T Ok<T>(RequestResult<T> result)
         where T : class
@@ -160,7 +166,8 @@ public sealed class ReviewServiceTests
         var seen = Ok(_reviews.ForItem(Rin, Series, 0, 20));
         Assert.Equal(3.7, seen.Average);
         Assert.Equal(3, seen.Count);
-        Assert.Equal(new[] { 0, 0, 1, 0, 1, 1 }, seen.Stars);
+        // By halves: 2, 4 and 5 stars.
+        Assert.Equal(new[] { 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1 }, seen.Stars);
         Assert.Equal(2, seen.Mine!.Stars);
         Assert.Equal(new[] { "Admin", "Mika" }, seen.Reviews.Select(r => r.UserName));
         Assert.Equal(2, seen.TotalReviews);
@@ -248,7 +255,199 @@ public sealed class ReviewServiceTests
     }
 
     [Theory]
+    [InlineData(3.5)]
+    [InlineData(0.5)]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void Half_stars_are_ratings_too(double stars)
+    {
+        Assert.Equal(stars, Ok(_reviews.Save(Mika, Movie, new ReviewInput(stars, null))).Stars);
+        Assert.Equal(0.5, Ok(_reviews.Status(Mika)).StarStep);
+    }
+
+    [Theory]
+    [InlineData(3.25)]
+    [InlineData(4.9)]
+    [InlineData(5.5)]
+    [InlineData(-0.5)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void Only_whole_and_half_stars_from_0_to_5(double stars)
+    {
+        Assert.Equal("bad-review", Error(_reviews.Save(Mika, Movie, new ReviewInput(stars, null))));
+        Assert.Null(_file.Content);
+    }
+
+    [Fact]
+    public void Half_stars_count_in_the_average_and_the_spread()
+    {
+        Ok(_reviews.Save(Mika, Movie, new ReviewInput(3.5, null)));
+        Ok(_reviews.Save(Rin, Movie, new ReviewInput(4.5, null)));
+        Ok(_reviews.Save(Admin, Movie, new ReviewInput(0.5, null)));
+        var seen = Ok(_reviews.ForItem(Rin, Movie, 0, 20));
+        Assert.Equal(2.8, seen.Average);
+        Assert.Equal(new[] { 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0 }, seen.Stars);
+        Assert.Equal(4.5, seen.Mine!.Stars);
+
+        // Whole stars kept before halves read back the same.
+        _file.Text = _file.Text.Replace("3.5", "3", StringComparison.Ordinal);
+        Assert.Equal(new[] { 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0 }, Ok(Open().ForItem(Rin, Movie, 0, 20)).Stars);
+    }
+
+    [Fact]
+    public void A_private_profile_s_reviews_are_anonymous_to_everyone_else()
+    {
+        Ok(_reviews.Save(Mika, Movie, new ReviewInput(5, Long + " Mika")));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Ok(_reviews.Save(Rin, Movie, new ReviewInput(3, Long + " Rin")));
+        MikaKeepsPrivate();
+
+        foreach (var who in new[] { Rin, Admin })
+        {
+            var mika = Ok(_reviews.ForItem(who, Movie, 0, 20)).Reviews.Single(r => r.Text!.EndsWith("Mika", StringComparison.Ordinal));
+            Assert.True(mika.Anonymous);
+            Assert.Equal((Guid.Empty, string.Empty), (mika.UserId, mika.UserName));
+        }
+
+        // Rin's isn't, and Mika sees her own as hers.
+        var seen = Ok(_reviews.ForItem(Mika, Movie, 0, 20));
+        Assert.All(seen.Reviews, r => Assert.False(r.Anonymous));
+        Assert.Equal(new[] { "Rin", "Mika" }, seen.Reviews.Select(r => r.UserName));
+        Assert.Equal((Mika, "Mika", false), (seen.Mine!.UserId, seen.Mine.UserName, seen.Mine.Anonymous));
+
+        // Nor are they listed under her name.
+        Assert.Equal("private-profile", Error(_reviews.ByUser(Rin, Mika, 0, 20)));
+        Assert.Single(Ok(_reviews.ByUser(Mika, Mika, 0, 20)).Reviews);
+    }
+
+    [Fact]
+    public void Profiles_that_can_t_be_read_hide_every_name_but_the_viewer_s()
+    {
+        Ok(_reviews.Save(Mika, Movie, new ReviewInput(5, Long + " Mika")));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Ok(_reviews.Save(Rin, Movie, new ReviewInput(3, Long + " Rin")));
+        _profileFile.Text = "{ not json";
+        var seen = Ok(Open().ForItem(Rin, Movie, 0, 20));
+        Assert.Equal(new[] { (false, "Rin"), (true, string.Empty) }, seen.Reviews.Select(r => (r.Anonymous, r.UserName)));
+    }
+
+    [Fact]
+    public void A_member_reports_someone_else_s_review_once()
+    {
+        var mika = Ok(_reviews.Save(Mika, Movie, new ReviewInput(1, Long)));
+        Ok(_reviews.Report(Rin, mika.Id, new ReviewReportInput("spoilers", "  The   ending! ")));
+        Assert.Equal("already-reported", Error(_reviews.Report(Rin, mika.Id, new ReviewReportInput("Spam", null))));
+
+        // Rin sees she did; nobody else does.
+        Assert.True(Ok(_reviews.ForItem(Rin, Movie, 0, 20)).Reviews.Single().ReportedByMe);
+        Assert.False(Ok(_reviews.ForItem(Admin, Movie, 0, 20)).Reviews.Single().ReportedByMe);
+
+        var queue = Ok(_reviews.Reported(Admin)).Reviews.Single();
+        Assert.Equal((mika.Id, "Mika", "Elf"), (queue.Review.Id, queue.Review.UserName, queue.Item!.Name));
+        var report = queue.Reports.Single();
+        Assert.Equal((Rin, "Rin", "Spoilers", "The ending!"), (report.ReporterId, report.ReporterName, report.Reason, report.Note));
+    }
+
+    [Fact]
+    public void Not_their_own_a_rating_alone_or_what_they_can_t_see()
+    {
+        var mika = Ok(_reviews.Save(Mika, Movie, new ReviewInput(4, Long)));
+        var stars = Ok(_reviews.Save(Rin, Movie, new ReviewInput(2, null)));
+        var spam = new ReviewReportInput("Spam", null);
+        Assert.Equal("not-reportable", Error(_reviews.Report(Mika, mika.Id, spam)));
+        Assert.Equal("not-reportable", Error(_reviews.Report(Mika, stars.Id, spam)));
+        Assert.Equal("not-found", Error(_reviews.Report(Rin, Guid.NewGuid(), spam)));
+        Assert.Equal("guest-not-allowed", Error(_reviews.Report(Guest, mika.Id, spam)));
+        Assert.Equal("no-user", Error(_reviews.Report(Guid.Empty, mika.Id, spam)));
+
+        _library.Hidden.Add((Rin, Movie));
+        Assert.Equal("not-found", Error(_reviews.Report(Rin, mika.Id, spam)));
+        _library.Hidden.Clear();
+
+        // A reason it knows, by name.
+        foreach (var reason in new[] { null, string.Empty, "nope", "7", "Spam ", "Spam,Other" })
+        {
+            Assert.Equal("bad-report", Error(_reviews.Report(Rin, mika.Id, new ReviewReportInput(reason, null))));
+        }
+
+        Assert.Equal("bad-report", Error(_reviews.Report(Rin, mika.Id, null)));
+        Assert.Null(_reportFile.Content);
+
+        // The note is one line, cut at 300 characters.
+        Ok(_reviews.Report(Rin, mika.Id, new ReviewReportInput("OTHER", "a\nb " + new string('c', 400))));
+        Assert.Equal(ReviewReportRules.MaxNote, Ok(_reviews.Reported(Admin)).Reviews.Single().Reports.Single().Note!.Length);
+    }
+
+    [Fact]
+    public void An_administrator_sees_who_wrote_a_reported_review_private_or_not()
+    {
+        var mika = Ok(_reviews.Save(Mika, Movie, new ReviewInput(1, Long)));
+        Ok(_reviews.Report(Rin, mika.Id, new ReviewReportInput("Offensive", null)));
+        MikaKeepsPrivate();
+        var queued = Ok(_reviews.Reported(Admin)).Reviews.Single().Review;
+        Assert.Equal((Mika, "Mika", false), (queued.UserId, queued.UserName, queued.Anonymous));
+        Assert.Equal("not-admin", Error(_reviews.Reported(Rin)));
+        Assert.Equal("guest-not-allowed", Error(_reviews.Reported(Guest)));
+    }
+
+    [Fact]
+    public void The_queue_lists_the_last_reported_first_and_dismissing_keeps_the_review()
+    {
+        var mika = Ok(_reviews.Save(Mika, Movie, new ReviewInput(1, Long)));
+        var rin = Ok(_reviews.Save(Rin, Series, new ReviewInput(2, Long)));
+        Ok(_reviews.Report(Rin, mika.Id, new ReviewReportInput("Spam", null)));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Ok(_reviews.Report(Mika, rin.Id, new ReviewReportInput("Spoilers", null)));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Ok(_reviews.Report(Admin, mika.Id, new ReviewReportInput("Offensive", null)));
+
+        var queue = Ok(_reviews.Reported(Admin)).Reviews;
+        Assert.Equal(new[] { mika.Id, rin.Id }, queue.Select(r => r.Review.Id));
+        Assert.Equal(new[] { "Admin", "Rin" }, queue[0].Reports.Select(r => r.ReporterName));
+
+        Assert.Equal("not-admin", Error(_reviews.Dismiss(Rin, mika.Id)));
+        Ok(_reviews.Dismiss(Admin, mika.Id));
+        Assert.Equal("not-found", Error(_reviews.Dismiss(Admin, mika.Id)));
+        Assert.Equal(new[] { rin.Id }, Ok(_reviews.Reported(Admin)).Reviews.Select(r => r.Review.Id));
+        Assert.Equal(1, Ok(_reviews.ForItem(Rin, Movie, 0, 20)).TotalReviews);
+
+        // Dismissed, it can be reported again.
+        Ok(_reviews.Report(Rin, mika.Id, new ReviewReportInput("Spam", null)));
+    }
+
+    [Fact]
+    public void A_deleted_review_takes_its_reports_with_it()
+    {
+        var mika = Ok(_reviews.Save(Mika, Movie, new ReviewInput(1, Long)));
+        var rin = Ok(_reviews.Save(Rin, Movie, new ReviewInput(2, Long)));
+        Ok(_reviews.Report(Rin, mika.Id, new ReviewReportInput("Spam", null)));
+        Ok(_reviews.Report(Mika, rin.Id, new ReviewReportInput("Spam", null)));
+
+        Ok(_reviews.Delete(Admin, mika.Id));
+        Ok(_reviews.DeleteMine(Rin, Movie));
+        Assert.Empty(Ok(_reviews.Reported(Admin)).Reviews);
+        Assert.DoesNotContain("ReviewId", JsonDocument.Parse(_reportFile.Text).RootElement.GetProperty("Content").GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Reports_that_can_t_be_read_are_never_written_over()
+    {
+        var mika = Ok(_reviews.Save(Mika, Movie, new ReviewInput(1, Long)));
+        _reportFile.Text = "{ not json";
+        var reviews = Open();
+        Assert.Equal("store-unavailable", Error(reviews.Report(Rin, mika.Id, new ReviewReportInput("Spam", null))));
+        Assert.Equal("store-unavailable", Error(reviews.Reported(Admin)));
+
+        // The reviews are still there, none marked as reported.
+        Assert.False(Ok(reviews.ForItem(Rin, Movie, 0, 20)).Reviews.Single().ReportedByMe);
+        Assert.Equal("{ not json", _reportFile.Text);
+    }
+
+    [Theory]
     [InlineData("bad-review", 400)]
+    [InlineData("bad-report", 400)]
+    [InlineData("already-reported", 409)]
+    [InlineData("not-reportable", 422)]
     [InlineData("not-rateable", 422)]
     public void Refusals_have_their_status(string code, int status) =>
         Assert.Equal(status, RequestControllerBase.StatusOf(new RequestError(code)));

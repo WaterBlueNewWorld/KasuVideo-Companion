@@ -156,7 +156,7 @@ administrators' under `/KasuVideo/Subtitles/Admin`; their settings are with seri
 
 What is `null` is left out of an answer. A decision names the `Revision` it was made on. Refusals
 answer `{ "Error": code }`: `off`, `no-user`, `guest-not-allowed`, `not-admin`, `private-profile` (403); `bad-seasons`,
-`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language`, `bad-review`, `bad-profile` (400); `not-found` (404); `already-requested`,
+`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language`, `bad-review`, `bad-report`, `bad-profile` (400); `not-found` (404); `already-requested`,
 `seasons-taken`, `already-available`, `already-reported`, `nothing-to-do`, `not-in-sonarr`, `too-many`, `state`, `changed`,
 `requester-gone`, `list-full` (409);
 `not-requestable`, `not-reportable`, `no-episodes`, `not-rateable` (422);
@@ -464,26 +464,36 @@ been gone for five minutes. Guests never ask.
 ## Ratings and reviews
 
 From the next version (capability `reviews`), all under `/KasuVideo/Reviews`. Members rate the movies, series and seasons they can see,
-from 0 to 5 whole stars, with a review if they like (50 to 700 characters), and read everyone's. Kept in
-`reviews.json` on this server alone: nothing reaches Jellyfin's item metadata (its community and critic
+from 0 to 5 stars in halves, with a review if they like (50 to 700 characters), read everyone's, and report a
+review to the administrators. Kept in `reviews.json` (the reports in `review-reports.json`) on this server alone: nothing reaches Jellyfin's item metadata (its community and critic
 ratings stay the providers'), nor TMDB, TheTVDB, MyAnimeList or any other service. Always on; guests and API
 keys can't use it.
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET Status` | Members, 60 a minute | `{ "Enabled": true, "MinLength": 50, "MaxLength": 700, "MaxStars": 5 }`. A companion without ratings answers 404. |
-| `GET Items/{itemId:guid}` | Members, 120 a minute | `?startIndex=&limit=`: `{ "ItemId", "Average", "Count", "Stars": [six counts, 0 to 5 stars], "Mine", "Reviews", "TotalReviews" }`: the average to a tenth (left out before anyone rated it), the caller's own rating, and a page (1 to 50, 20 by default) of the ratings that have a review, newest first. Each is `{ "Id", "UserId", "UserName", "ItemId", "Stars", "Text", "Created", "Edited" }`. |
+| `GET Status` | Members, 60 a minute | `{ "Enabled": true, "MinLength": 50, "MaxLength": 700, "MaxStars": 5, "StarStep": 0.5 }`. A companion without ratings answers 404. |
+| `GET Items/{itemId:guid}` | Members, 120 a minute | `?startIndex=&limit=`: `{ "ItemId", "Average", "Count", "Stars": [eleven counts, by halves: 0, ½, 1 … 5 stars], "Mine", "Reviews", "TotalReviews" }`: the average to a tenth (left out before anyone rated it), the caller's own rating, and a page (1 to 50, 20 by default) of the ratings that have a review, newest first. Each is `{ "Id", "UserId", "UserName", "ItemId", "Stars", "Text", "Created", "Edited", "Anonymous", "ReportedByMe" }`. |
 | `PUT Items/{itemId:guid}/Mine` | Members, 20 a minute | `{ "Stars", "Text" }` rates the item, or changes the caller's rating of it (one each); answers it as saved. No text, or only spaces, is a rating alone. |
-| `DELETE Items/{itemId:guid}/Mine` | Members, 20 a minute | Deletes the caller's rating; one already gone counts as deleted. `204`. |
-| `DELETE {reviewId:guid}` | Administrators, 30 a minute | Deletes anyone's rating. `204`, or `404 not-found`. |
+| `DELETE Items/{itemId:guid}/Mine` | Members, 20 a minute | Deletes the caller's rating, and its reports; one already gone counts as deleted. `204`. |
+| `DELETE {reviewId:guid}` | Administrators, 30 a minute | Deletes anyone's rating, and its reports. `204`, or `404 not-found`. |
+| `POST {reviewId:guid}/Report` | Members, 10 a minute | `{ "Reason", "Note" }`: reports someone else's review, once. `Reason` is `Spoilers`, `Offensive`, `Spam` or `Other` (any case, by name; else `400 bad-report`); `Note` is one line of up to 300 characters, or none. `204`; `409 already-reported` the second time; `422 not-reportable` for the caller's own or a rating without a review; `404 not-found` for one they can't see. |
+| `GET Reports` | Administrators, 60 a minute | `{ "Reviews": [{ "Review", "Item", "Reports": [{ "ReporterId", "ReporterName", "Reason", "Note", "Created" }], "Latest" }] }`: the reported reviews, the last reported first, each with who wrote it (anonymous or not) and what it rates (an item, as in Profiles, when the administrator can see it). |
+| `DELETE Reports/{reviewId:guid}` | Administrators, 30 a minute | Dismisses a review's reports and keeps the review; it can be reported again. `204`, or `404 not-found` when it has none. |
 
 - **What can be rated:** a movie, a series or a season the caller can see (libraries and parental control,
   as Jellyfin decides); one they can't see answers `404 not-found`, as if it weren't there; anything else
   (an episode, a video) is `422 not-rateable`.
 - **A review** is kept as plain text: its lines stay, with at most one empty line in a row; control and
   direction characters go, and spaces at a line's ends. Its length is counted in characters (Unicode scalar
-  values, as KasuVideo counts them), after that. Stars outside 0 to 5, or a review shorter or longer than
-  allowed, is `400 bad-review`.
+  values, as KasuVideo counts them), after that. Stars outside 0 to 5 or between halves (3.25), or a review
+  shorter or longer than allowed, is `400 bad-review`.
+- **Private profiles' reviews are anonymous.** A member who keeps their profile private (Profiles, `PUT Me`)
+  still has their reviews shown and counted, but to everyone else, administrators on an item's page too, as
+  `"Anonymous": true` with no `UserId` (all zeros) and no `UserName`, and their profile neither lists nor
+  counts them. Only `GET Reports` names the author, for administrators to act. When `profiles.json` can't be
+  read, every review but the caller's own is anonymous until it can.
+- **Reports** stay until an administrator dismisses them or the review goes. `ReportedByMe` tells the caller
+  which they reported.
 - **Someone whose account is gone** counts no more: their ratings are left out of the average and the
   reviews. Their names are read from Jellyfin each time, so a renamed user's reviews follow.
 - Over those limits, `429` with `Retry-After`. A `reviews.json` that can't be read is never written over: `503 store-unavailable` until
@@ -502,10 +512,10 @@ whether the lists are private are kept in `profiles.json` on this server alone; 
 | --- | --- | --- |
 | `GET Status` | Members, 60 a minute | `{ "Enabled": true, "MaxAbout": 1000, "MaxWantToWatch": 500 }`. A companion without profiles answers 404. |
 | `GET` (no more path) | Members, 60 a minute | `?name=` (1–100 characters): `{ "Users": [{ "UserId", "UserName", "ImageTag" }] }`, up to 20 members whose name holds it, ignoring case: the same name first, then those that begin with it, then by name. Never a guest or a disabled account. |
-| `GET {userId:guid}/Card` | Anyone signed in, guests too | `{ "UserId", "UserName", "ImageTag", "SeriesWatched", "ReviewsWritten" }`: the card Watch together shows. `SeriesWatched` is left out when the member keeps their lists private. |
-| `GET {userId:guid}` | Members, 60 a minute | `{ "UserId", "UserName", "ImageTag", "About", "Background", "Private", "IsMe", "Counts": { "Watched", "Watching", "WantToWatch", "Favorites", "Reviews", "SeriesWatched" } }`. `Background` is an item (below) when the caller can see it. With private lists, only their owner gets the lists' counts. |
+| `GET {userId:guid}/Card` | Anyone signed in, guests too | `{ "UserId", "UserName", "ImageTag", "SeriesWatched", "ReviewsWritten" }`: the card Watch together shows. `SeriesWatched` and `ReviewsWritten` are left out when the member keeps their profile private (but for themselves). |
+| `GET {userId:guid}` | Members, 60 a minute | `{ "UserId", "UserName", "ImageTag", "About", "Background", "Private", "IsMe", "Counts": { "Watched", "Watching", "WantToWatch", "Favorites", "Reviews", "SeriesWatched" } }`. `Background` is an item (below) when the caller can see it. With private lists, only their owner gets the lists' counts, and the reviews' (those are anonymous). |
 | `GET {userId:guid}/Items` | Members, 120 a minute | `?list=watched`, `watching`, `wantToWatch` or `favorites` `&startIndex=&limit=` (1–50, 24 by default): `{ "Items", "Total" }`, of what the caller can see. `403 private-profile` when the lists are private and the caller isn't their owner. |
-| `GET {userId:guid}/Reviews` | Members, 120 a minute | `?startIndex=&limit=`: `{ "Reviews": [{ "Review", "Item" }], "Total" }`, the member's ratings with a review, newest first, of what the caller can see; `Review` as in `Reviews/Items/{id}`. |
+| `GET {userId:guid}/Reviews` | Members, 120 a minute | `?startIndex=&limit=`: `{ "Reviews": [{ "Review", "Item" }], "Total" }`, the member's ratings with a review, newest first, of what the caller can see; `Review` as in `Reviews/Items/{id}`. `403 private-profile` when the profile is private and the caller isn't its owner: those reviews are anonymous. |
 | `PUT Me` | Members, 20 a minute | `{ "About", "BackgroundItemId", "Private" }`: the caller's About me (up to 1000 characters, kept as reviews are; empty is none), a movie or series they can see whose backdrop is their background (none when left out or empty), and whether their lists are theirs alone. Answers the profile as `GET {userId:guid}` does. |
 | `GET Me/WantToWatch/{itemId:guid}` | Members, 120 a minute | `{ "Listed" }`: whether the item is on the caller's Want to watch. |
 | `PUT Me/WantToWatch/{itemId:guid}` | Members, 30 a minute | Puts a movie or series they can see on it, first (`404 not-found` for one they can't, `422 not-rateable` for anything else; up to 500, then `409 list-full`). Already there stays where it is. `{ "Listed": true }`. |
