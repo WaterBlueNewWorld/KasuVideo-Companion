@@ -9,10 +9,12 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
 ### Added
 - **Ratings and reviews** of movies, series and seasons, kept on this server alone (`reviews.json`):
   nothing reaches Jellyfin's item metadata or any other service. Members rate what they can see from 0
-  to 5 stars, with a review of 50 to 700 characters if they like, one each per item, changed or deleted
-  when they like; everyone sees the average, how many gave each number of stars and the reviews, newest
-  first. Administrators delete anyone's. Routes under `/KasuVideo/Reviews`; the `reviews` capability.
-  Guests and API keys can't.
+  to 5 stars in halves, with a review of 50 to 700 characters if they like, one each per item, changed or
+  deleted when they like; everyone sees the average, how many gave each number of stars and the reviews,
+  newest first. Members report someone else's review (spoilers, offensive, spam, other) once each;
+  administrators read the reports, dismiss them or delete the review, and delete anyone's. The reviews of
+  a member who keeps their profile private are anonymous to everyone else. Routes under
+  `/KasuVideo/Reviews`; the `reviews` capability. Guests and API keys can't.
 - **Profiles.** Each member's watched movies and series, the series they're watching, what they want to
   watch, their reviews and favourites, an About me and a background from the library; members see each
   other's, of what they can see themselves, and may keep their lists private. Members are found by name.

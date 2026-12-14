@@ -47,8 +47,9 @@ public sealed class ProfileServiceTests
     private readonly FakeRequestPeople _people = new();
     private readonly FakeCommunityLibrary _library = new();
     private readonly FakeProfileLibrary _profiles = new();
-    private readonly ReviewService _reviews;
+    private readonly FakeRequestFile _reviewFile = new();
     private readonly ProfileService _service;
+    private ReviewService _reviews = null!;
 
     public ProfileServiceTests()
     {
@@ -72,11 +73,16 @@ public sealed class ProfileServiceTests
             [_library.Items[Movie], _library.Items[Series], _library.Items[Secret]],
             [_library.Items[Other]],
             [_library.Items[Series], _library.Items[Secret]]);
-        _reviews = new ReviewService(new ReviewStore(new FakeRequestFile(), _clock), new RequestGate(_people), _library, _people, _clock, NullLogger<ReviewService>.Instance);
         _service = Open();
     }
 
-    private ProfileService Open() => new(new ProfileStore(_file, _clock), new RequestGate(_people), _library, _profiles, _reviews, _clock, NullLogger<ProfileService>.Instance);
+    /// <summary>The services as the plugin makes them: one profile store, read by ratings too.</summary>
+    private ProfileService Open()
+    {
+        var store = new ProfileStore(_file, _clock);
+        _reviews = new ReviewService(new ReviewStore(_reviewFile, _clock), new ReviewReportStore(new FakeRequestFile(), _clock), store, new RequestGate(_people), _library, _people, _clock, NullLogger<ReviewService>.Instance);
+        return new(store, new RequestGate(_people), _library, _profiles, _reviews, _clock, NullLogger<ProfileService>.Instance);
+    }
 
     private static T Ok<T>(RequestResult<T> result)
         where T : class
@@ -125,14 +131,20 @@ public sealed class ProfileServiceTests
         var seen = Ok(_service.View(Rin, Mika));
         Assert.True(seen.Private);
         Assert.Equal("Hi!", seen.About);
-        Assert.Equal(new ProfileCounts(null, null, null, null, 0, null), seen.Counts);
+        Assert.Equal(new ProfileCounts(null, null, null, null, null, null), seen.Counts);
         Assert.Equal("private-profile", Error(_service.Items(Rin, Mika, ProfileList.Favorites, 0, 10)));
         Assert.Equal("private-profile", Error(_service.Items(Admin, Mika, ProfileList.WantToWatch, 0, 10)));
-        Assert.Null(Ok(_service.Card(Rin, Mika)).SeriesWatched);
+        Assert.Equal(new ProfileCard(Mika, "Mika", "tag1", null, null), Ok(_service.Card(Rin, Mika)));
+
+        // Their reviews are anonymous (the owner, 2026-12-14): neither listed nor counted under their name.
+        Assert.Equal("private-profile", Error(_service.Reviews(Rin, Mika, 0, 10)));
+        Assert.Null(Ok(_service.Card(Guest, Mika)).ReviewsWritten);
 
         // Their own: everything still.
         Assert.Equal(3, Ok(_service.Items(Mika, Mika, ProfileList.Watched, 0, 10)).Total);
-        Assert.Equal(1, Ok(_service.Card(Mika, Mika)).SeriesWatched);
+        Assert.Equal(new ProfileCard(Mika, "Mika", "tag1", 1, 0), Ok(_service.Card(Mika, Mika)));
+        Assert.Equal(0, Ok(_service.View(Mika, Mika)).Counts.Reviews);
+        Assert.Empty(Ok(_service.Reviews(Mika, Mika, 0, 10)).Reviews);
     }
 
     [Fact]

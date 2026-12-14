@@ -450,6 +450,7 @@ public class RequestConfigTests
         { "SubtitleAdmin", "POST Queue/{id:guid}/Retry" },
         { "Reviews", "GET Status" }, { "Reviews", "GET Items/{itemId:guid}" }, { "Reviews", "PUT Items/{itemId:guid}/Mine" },
         { "Reviews", "DELETE Items/{itemId:guid}/Mine" }, { "Reviews", "DELETE {reviewId:guid}" },
+        { "Reviews", "POST {reviewId:guid}/Report" }, { "Reviews", "GET Reports" }, { "Reviews", "DELETE Reports/{reviewId:guid}" },
         { "Profiles", "GET Status" }, { "Profiles", "GET " }, { "Profiles", "GET {userId:guid}/Card" }, { "Profiles", "GET {userId:guid}" },
         { "Profiles", "GET {userId:guid}/Items" }, { "Profiles", "GET {userId:guid}/Reviews" }, { "Profiles", "PUT Me" },
         { "Profiles", "GET Me/WantToWatch/{itemId:guid}" }, { "Profiles", "PUT Me/WantToWatch/{itemId:guid}" },

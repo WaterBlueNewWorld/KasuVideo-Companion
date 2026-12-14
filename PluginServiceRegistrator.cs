@@ -82,8 +82,13 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     private static void RegisterCommunity(IServiceCollection serviceCollection)
     {
         serviceCollection.AddSingleton<ICommunityLibrary, JellyfinCommunityLibrary>();
+
+        // One store over profiles.json: ratings read it too, for whose names to hide.
+        serviceCollection.AddSingleton(_ => new ProfileStore(new RequestFile(Path.Combine(Plugin.Instance!.DataFolderPath, ProfileStore.FileName)), TimeProvider.System));
         serviceCollection.AddSingleton<ReviewService>(services => new ReviewService(
             new ReviewStore(new RequestFile(Path.Combine(Plugin.Instance!.DataFolderPath, ReviewStore.FileName)), TimeProvider.System),
+            new ReviewReportStore(new RequestFile(Path.Combine(Plugin.Instance!.DataFolderPath, ReviewReportStore.FileName)), TimeProvider.System),
+            services.GetRequiredService<ProfileStore>(),
             services.GetRequiredService<RequestGate>(),
             services.GetRequiredService<ICommunityLibrary>(),
             services.GetRequiredService<IRequestPeople>(),
@@ -91,7 +96,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             services.GetRequiredService<ILogger<ReviewService>>()));
         serviceCollection.AddSingleton<IProfileLibrary, JellyfinProfileLibrary>();
         serviceCollection.AddSingleton<ProfileService>(services => new ProfileService(
-            new ProfileStore(new RequestFile(Path.Combine(Plugin.Instance!.DataFolderPath, ProfileStore.FileName)), TimeProvider.System),
+            services.GetRequiredService<ProfileStore>(),
             services.GetRequiredService<RequestGate>(),
             services.GetRequiredService<ICommunityLibrary>(),
             services.GetRequiredService<IProfileLibrary>(),

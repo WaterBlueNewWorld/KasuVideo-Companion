@@ -13,6 +13,9 @@ public sealed record RequestError(string Code)
     /// <summary>A rating's stars aren't 0 to 5, or its review isn't 50 to 700 characters.</summary>
     public static readonly RequestError BadReview = new("bad-review");
 
+    /// <summary>A review's report without a reason this companion knows.</summary>
+    public static readonly RequestError BadReport = new("bad-report");
+
     /// <summary>That item can't be rated: only movies, series and seasons can.</summary>
     public static readonly RequestError NotRateable = new("not-rateable");
 
