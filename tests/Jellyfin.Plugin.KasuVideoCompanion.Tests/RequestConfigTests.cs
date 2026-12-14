@@ -4,6 +4,7 @@
 using System.Reflection;
 using System.Text.Json;
 using Jellyfin.Plugin.KasuVideoCompanion.Api;
+using Jellyfin.Plugin.KasuVideoCompanion.Community;
 using Jellyfin.Plugin.KasuVideoCompanion.Guests;
 using Jellyfin.Plugin.KasuVideoCompanion.Requests;
 using MediaBrowser.Common.Api;
@@ -447,6 +448,8 @@ public class RequestConfigTests
         { "Subtitles", "GET Status" }, { "Subtitles", "POST Requests" }, { "Subtitles", "GET Requests/Mine" }, { "Subtitles", "DELETE Requests/Mine/{id:guid}" },
         { "SubtitleAdmin", "GET Queue" }, { "SubtitleAdmin", "POST Queue/{id:guid}/Approve" }, { "SubtitleAdmin", "POST Queue/{id:guid}/Decline" },
         { "SubtitleAdmin", "POST Queue/{id:guid}/Retry" },
+        { "Reviews", "GET Status" }, { "Reviews", "GET Items/{itemId:guid}" }, { "Reviews", "PUT Items/{itemId:guid}/Mine" },
+        { "Reviews", "DELETE Items/{itemId:guid}/Mine" }, { "Reviews", "DELETE {reviewId:guid}" },
     };
 
     private static Type[] Controllers => typeof(RequestControllerBase).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(RequestControllerBase))).ToArray();
@@ -492,7 +495,7 @@ public class RequestConfigTests
 
     [Fact]
     public void ItIsAnnouncedWithWhatWasThereBefore() =>
-        Assert.Equal(["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests", "playbackSettings", "subtitleRequests"], CompanionController.Capabilities);
+        Assert.Equal(["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests", "playbackSettings", "subtitleRequests", "reviews"], CompanionController.Capabilities);
 
     [Theory]
     [MemberData(nameof(Routes))]
@@ -520,6 +523,7 @@ public class RequestConfigTests
         {
             typeof(RequestStatus), typeof(TmdbPage), typeof(TmdbSeries), typeof(TitleView), typeof(MyRequest), typeof(QueuePage), typeof(QueuedRequest), typeof(RequestProgress), typeof(RequestConfigView), typeof(RequestConfigInput), typeof(SendOptions), typeof(TargetChoices), typeof(TargetProfile), typeof(TargetFolder), typeof(DecisionInput), typeof(RequestInput),
             typeof(BazarrCheckInput), typeof(SubtitleStatus), typeof(SubtitleLanguage), typeof(SubtitleInput), typeof(MySubtitleRequests), typeof(MySubtitleRequest), typeof(SubtitleEpisodeView), typeof(SubtitleQueuePage), typeof(QueuedSubtitleRequest), typeof(SubtitleDecisionInput),
+            typeof(ReviewStatus), typeof(ItemReviews), typeof(ReviewView), typeof(ReviewInput),
         })
         {
             foreach (var name in type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(p => p.Name))

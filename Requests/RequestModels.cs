@@ -10,6 +10,12 @@ public sealed record RequestError(string Code)
     /// <summary>Series requests are off.</summary>
     public static readonly RequestError Off = new("off");
 
+    /// <summary>A rating's stars aren't 0 to 5, or its review isn't 50 to 700 characters; a profile's text is too long.</summary>
+    public static readonly RequestError BadReview = new("bad-review");
+
+    /// <summary>That item can't be rated: only movies, series and seasons can.</summary>
+    public static readonly RequestError NotRateable = new("not-rateable");
+
     /// <summary>No user is behind the call (an API key), or they're gone or disabled.</summary>
     public static readonly RequestError NoUser = new("no-user");
 

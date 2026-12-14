@@ -50,7 +50,7 @@ All under the server's base URL (for example `/jellyfin`, if the server has that
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, from 0.3.0 `seriesRequests` and `playbackSettings`, and from 0.4.0 `subtitleRequests`. From 0.3.0 it also has `Playback`: `{ "SpeedTest", "HeavyH264", "PictureInPicture" }` ([Playback for everyone](#playback-for-everyone)). |
+| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, from 0.3.0 `seriesRequests` and `playbackSettings`, from 0.4.0 `subtitleRequests`, and from the next version `reviews`. From 0.3.0 it also has `Playback`: `{ "SpeedTest", "HeavyH264", "PictureInPicture" }` ([Playback for everyone](#playback-for-everyone)). |
 | `GET /KasuVideo/Companion/Manifests` | Any signed-in user | `{ "Manifests": [{ "PluginId", "PluginName", "PluginVersion", "Page", "Manifest" }] }`: the manifest of every **active** plugin, read from the plugin's own resources. A page that isn't JSON is left out and logged (without its content). |
 | `GET /KasuVideo/Companion/Implementations` | Administrators (`RequiresElevation`) | `{ "Plugins": [{ "Id", "Name", "Version", "Status", "Interfaces": [{ "Interface", "Name", "Types" }], "Routes" }] }`: for every plugin, the Jellyfin interfaces its public types implement and the API routes its controllers add. |
 
@@ -156,10 +156,10 @@ administrators' under `/KasuVideo/Subtitles/Admin`; their settings are with seri
 
 What is `null` is left out of an answer. A decision names the `Revision` it was made on. Refusals
 answer `{ "Error": code }`: `off`, `no-user`, `guest-not-allowed`, `not-admin` (403); `bad-seasons`,
-`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language` (400); `not-found` (404); `already-requested`,
+`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language`, `bad-review` (400); `not-found` (404); `already-requested`,
 `seasons-taken`, `already-available`, `already-reported`, `nothing-to-do`, `not-in-sonarr`, `too-many`, `state`, `changed`,
 `requester-gone` (409);
-`not-requestable`, `not-reportable`, `no-episodes` (422);
+`not-requestable`, `not-reportable`, `no-episodes`, `not-rateable` (422);
 `tmdb-unavailable`, `sonarr-unavailable`, `bazarr-unavailable` (424, whatever they answered: a 401 of theirs would look like
 the end of the caller's own session); `too-many-requests` (429, with `Retry-After`);
 `store-unavailable` (503).
@@ -461,6 +461,34 @@ before the next episode; the rest waits. Requests are kept in `subtitle-requests
 requests; closed ones go after 90 days or past a hundred per person, and a deleted user's once the user has
 been gone for five minutes. Guests never ask.
 
+## Ratings and reviews
+
+From the next version (capability `reviews`), all under `/KasuVideo/Reviews`. Members rate the movies, series and seasons they can see,
+from 0 to 5 whole stars, with a review if they like (50 to 700 characters), and read everyone's. Kept in
+`reviews.json` on this server alone: nothing reaches Jellyfin's item metadata (its community and critic
+ratings stay the providers'), nor TMDB, TheTVDB, MyAnimeList or any other service. Always on; guests and API
+keys can't use it.
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET Status` | Members, 60 a minute | `{ "Enabled": true, "MinLength": 50, "MaxLength": 700, "MaxStars": 5 }`. A companion without ratings answers 404. |
+| `GET Items/{itemId:guid}` | Members, 120 a minute | `?startIndex=&limit=`: `{ "ItemId", "Average", "Count", "Stars": [six counts, 0 to 5 stars], "Mine", "Reviews", "TotalReviews" }`: the average to a tenth (left out before anyone rated it), the caller's own rating, and a page (1 to 50, 20 by default) of the ratings that have a review, newest first. Each is `{ "Id", "UserId", "UserName", "ItemId", "Stars", "Text", "Created", "Edited" }`. |
+| `PUT Items/{itemId:guid}/Mine` | Members, 20 a minute | `{ "Stars", "Text" }` rates the item, or changes the caller's rating of it (one each); answers it as saved. No text, or only spaces, is a rating alone. |
+| `DELETE Items/{itemId:guid}/Mine` | Members, 20 a minute | Deletes the caller's rating; one already gone counts as deleted. `204`. |
+| `DELETE {reviewId:guid}` | Administrators, 30 a minute | Deletes anyone's rating. `204`, or `404 not-found`. |
+
+- **What can be rated:** a movie, a series or a season the caller can see (libraries and parental control,
+  as Jellyfin decides); one they can't see answers `404 not-found`, as if it weren't there; anything else
+  (an episode, a video) is `422 not-rateable`.
+- **A review** is kept as plain text: its lines stay, with at most one empty line in a row; control and
+  direction characters go, and spaces at a line's ends. Its length is counted in characters (Unicode scalar
+  values, as KasuVideo counts them), after that. Stars outside 0 to 5, or a review shorter or longer than
+  allowed, is `400 bad-review`.
+- **Someone whose account is gone** counts no more: their ratings are left out of the average and the
+  reviews. Their names are read from Jellyfin each time, so a renamed user's reviews follow.
+- Over those limits, `429` with `Retry-After`. A `reviews.json` that can't be read is never written over: `503 store-unavailable` until
+  it can.
+
 ## Installing
 
 ### From its plugin repository
@@ -532,6 +560,8 @@ out). CI runs it on every push to `main`.
 | `Api/GuestsController.cs` | Guest passes' routes. |
 | `Api/RequestsController.cs`, `Api/RequestAdminController.cs` | Series requests' routes, for members and for administrators (the settings of subtitle requests too). |
 | `Api/SubtitlesController.cs`, `Api/SubtitleAdminController.cs` | Subtitle requests' routes, for members and for administrators. |
+| `Api/ReviewsController.cs` | Ratings and reviews' routes. |
+| `Community/` | Ratings and reviews: the rules and the store (`Reviews.cs`: `ReviewRules`, `ReviewStore`, `ReviewService`) and the library as they see it (`CommunityLibrary.cs`). |
 | `Configuration/` | The settings (`PluginConfiguration`), their ranges (`SettingsBounds`) and the playback settings' choices (`PlaybackChoices`). |
 | `Guests/` | Guest passes: the rules (`GuestPassService`), the store, codes, names, the guest policy, the provider that refuses passwords, Jellyfin's side (`JellyfinGuestAccounts`), the two scheduled tasks (`GuestPassCleanupTask`, `LeftoverGuestAccountsTask`), the visitors' rate limit, the guard (`GuestGuard`, `GuestAccessRules`, `GroupTracker`, `GroupRecorder`, `GuestStalls`), the end of every pass when the server stops (`GuestPassesOnStop`), and the notices to the rooms server (`EndNotices`, signed with `NoticeKey`). |
 | `Requests/` | Series requests: the rules (`RequestService`, `RequestGate`, `ParentalRules`), what is saved (`SavedState`, `RequestStore`, `RequestConfigService`), TMDB (`TmdbClient`, `RequestCatalogue`) and Sonarr (`SonarrClient`) behind one careful HTTP client (`OutsideJson`), sending (`SendWorker`, `SendService`), arriving (`Reconciler`, `ReconcileService`, `JellyfinRequestLibrary`) and what is told to whom (`RequestDesk`). Subtitle requests: the rules and store (`SubtitleService`, `SubtitleRequest`), Bazarr (`BazarrClient`), what is told to whom (`SubtitleDesk`), the search (`SubtitleWorker`, `SubtitleSearchService`) and Jellyfin's side (`JellyfinSubtitleLibrary`). |
