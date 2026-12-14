@@ -90,12 +90,14 @@ public static class GuestAccessRules
     private static readonly string[] SourceArguments = ["mediaSourceId", "routeMediaSourceId"];
 
     /// <summary>
-    /// The companion's own routes a guest needs: is it there, room settings, their pass, and
-    /// leaving (which ends only their own pass, <see cref="GuestPassService.EndMineAsync"/>).
+    /// The companion's own routes a guest needs: is it there, room settings, their pass, leaving
+    /// (which ends only their own pass, <see cref="GuestPassService.EndMineAsync"/>), and a member's
+    /// card in a room (their name, picture and two numbers).
     /// </summary>
     private static readonly HashSet<string> CompanionRoutes = new(StringComparer.Ordinal)
     {
         "CompanionController.Info", "SettingsController.GetRoomSettings", "GuestsController.Me", "GuestsController.EndMe",
+        "ProfilesController.Card",
     };
 
     /// <summary>The companion's controllers' namespace.</summary>

@@ -13,6 +13,12 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
   when they like; everyone sees the average, how many gave each number of stars and the reviews, newest
   first. Administrators delete anyone's. Routes under `/KasuVideo/Reviews`; the `reviews` capability.
   Guests and API keys can't.
+- **Profiles.** Each member's watched movies and series, the series they're watching, what they want to
+  watch, their reviews and favourites, an About me and a background from the library; members see each
+  other's, of what they can see themselves, and may keep their lists private. Members are found by name.
+  A guest sees only a member's card (name, picture, series watched, reviews written), the one route of
+  these the guard lets them reach. Kept in `profiles.json`; routes under `/KasuVideo/Profiles`; the
+  `profiles` capability.
 
 ## [0.4.0] - 2026-12-11
 

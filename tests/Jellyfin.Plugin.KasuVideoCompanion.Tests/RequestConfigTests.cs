@@ -450,6 +450,10 @@ public class RequestConfigTests
         { "SubtitleAdmin", "POST Queue/{id:guid}/Retry" },
         { "Reviews", "GET Status" }, { "Reviews", "GET Items/{itemId:guid}" }, { "Reviews", "PUT Items/{itemId:guid}/Mine" },
         { "Reviews", "DELETE Items/{itemId:guid}/Mine" }, { "Reviews", "DELETE {reviewId:guid}" },
+        { "Profiles", "GET Status" }, { "Profiles", "GET " }, { "Profiles", "GET {userId:guid}/Card" }, { "Profiles", "GET {userId:guid}" },
+        { "Profiles", "GET {userId:guid}/Items" }, { "Profiles", "GET {userId:guid}/Reviews" }, { "Profiles", "PUT Me" },
+        { "Profiles", "GET Me/WantToWatch/{itemId:guid}" }, { "Profiles", "PUT Me/WantToWatch/{itemId:guid}" },
+        { "Profiles", "DELETE Me/WantToWatch/{itemId:guid}" },
     };
 
     private static Type[] Controllers => typeof(RequestControllerBase).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(RequestControllerBase))).ToArray();
@@ -486,7 +490,10 @@ public class RequestConfigTests
         var type = Controllers.Single(c => c.Name == controller + "Controller");
         var scope = new GuestScope(Guid.NewGuid(), new HashSet<string>(), _ => true);
         var request = new GuestRequest(type.Namespace!, controller, Actions(type).Single(a => Route(a) == route).Name, new Dictionary<string, string?>(), null, null);
-        Assert.Equal(GuestVerdictKind.Deny, GuestAccessRules.Decide(request, scope).Kind);
+
+        // The one exception: a member's card, which Watch together shows guests too.
+        var expected = (controller, route) == ("Profiles", "GET {userId:guid}/Card") ? GuestVerdictKind.Allow : GuestVerdictKind.Deny;
+        Assert.Equal(expected, GuestAccessRules.Decide(request, scope).Kind);
     }
 
     // --- What is announced and documented ----------------------------------------
@@ -495,14 +502,14 @@ public class RequestConfigTests
 
     [Fact]
     public void ItIsAnnouncedWithWhatWasThereBefore() =>
-        Assert.Equal(["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests", "playbackSettings", "subtitleRequests", "reviews"], CompanionController.Capabilities);
+        Assert.Equal(["manifests", "implementations", "settings", "roomSettings", "guestPasses", "endNotices", "seriesRequests", "playbackSettings", "subtitleRequests", "reviews", "profiles"], CompanionController.Capabilities);
 
     [Theory]
     [MemberData(nameof(Routes))]
     public void TheReadmeNamesEveryRoute(string controller, string route)
     {
         Assert.NotEmpty(controller);
-        Assert.Contains(route == "POST " ? "| `POST` (no more path) |" : $"`{route}`", Readme(), StringComparison.Ordinal);
+        Assert.Contains(route.EndsWith(' ') ? $"| `{route.TrimEnd()}` (no more path) |" : $"`{route}`", Readme(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -524,6 +531,8 @@ public class RequestConfigTests
             typeof(RequestStatus), typeof(TmdbPage), typeof(TmdbSeries), typeof(TitleView), typeof(MyRequest), typeof(QueuePage), typeof(QueuedRequest), typeof(RequestProgress), typeof(RequestConfigView), typeof(RequestConfigInput), typeof(SendOptions), typeof(TargetChoices), typeof(TargetProfile), typeof(TargetFolder), typeof(DecisionInput), typeof(RequestInput),
             typeof(BazarrCheckInput), typeof(SubtitleStatus), typeof(SubtitleLanguage), typeof(SubtitleInput), typeof(MySubtitleRequests), typeof(MySubtitleRequest), typeof(SubtitleEpisodeView), typeof(SubtitleQueuePage), typeof(QueuedSubtitleRequest), typeof(SubtitleDecisionInput),
             typeof(ReviewStatus), typeof(ItemReviews), typeof(ReviewView), typeof(ReviewInput),
+            typeof(ProfileStatus), typeof(ProfileCard), typeof(ProfileView), typeof(ProfileCounts), typeof(ProfileInput), typeof(ProfileItemPage),
+            typeof(WantToWatchState), typeof(ProfileMatches), typeof(ProfileMatch), typeof(ReviewPage), typeof(ReviewedItem), typeof(CommunityItem),
         })
         {
             foreach (var name in type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(p => p.Name))

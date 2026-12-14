@@ -76,7 +76,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
 
     /// <summary>
     /// Ratings and reviews of movies, series and seasons, kept in a file of their own
-    /// (<c>reviews.json</c>) and never handed to Jellyfin's metadata or any other service.
+    /// (<c>reviews.json</c>), and members' profiles (<c>profiles.json</c>): never handed to
+    /// Jellyfin's metadata or any other service.
     /// </summary>
     private static void RegisterCommunity(IServiceCollection serviceCollection)
     {
@@ -88,6 +89,15 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             services.GetRequiredService<IRequestPeople>(),
             TimeProvider.System,
             services.GetRequiredService<ILogger<ReviewService>>()));
+        serviceCollection.AddSingleton<IProfileLibrary, JellyfinProfileLibrary>();
+        serviceCollection.AddSingleton<ProfileService>(services => new ProfileService(
+            new ProfileStore(new RequestFile(Path.Combine(Plugin.Instance!.DataFolderPath, ProfileStore.FileName)), TimeProvider.System),
+            services.GetRequiredService<RequestGate>(),
+            services.GetRequiredService<ICommunityLibrary>(),
+            services.GetRequiredService<IProfileLibrary>(),
+            services.GetRequiredService<ReviewService>(),
+            TimeProvider.System,
+            services.GetRequiredService<ILogger<ProfileService>>()));
     }
 
     /// <summary>
