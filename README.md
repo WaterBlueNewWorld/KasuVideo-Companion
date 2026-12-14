@@ -156,7 +156,7 @@ administrators' under `/KasuVideo/Subtitles/Admin`; their settings are with seri
 
 What is `null` is left out of an answer. A decision names the `Revision` it was made on. Refusals
 answer `{ "Error": code }`: `off`, `no-user`, `guest-not-allowed`, `not-admin`, `private-profile` (403); `bad-seasons`,
-`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language`, `bad-review`, `bad-report`, `bad-profile` (400); `not-found` (404); `already-requested`,
+`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language`, `bad-review`, `bad-report`, `bad-profile`, `bad-image` (400); `not-found` (404); `image-too-large` (413); `already-requested`,
 `seasons-taken`, `already-available`, `already-reported`, `nothing-to-do`, `not-in-sonarr`, `too-many`, `state`, `changed`,
 `requester-gone`, `list-full` (409);
 `not-requestable`, `not-reportable`, `no-episodes`, `not-rateable` (422);
@@ -503,20 +503,23 @@ keys can't use it.
 
 From the next version (capability `profiles`), all under `/KasuVideo/Profiles`. Each member has a profile:
 what they have watched, what they are watching, what they want to watch, their reviews, their favourites,
-an About me and a background. Members see each other's; guests see only a member's card (in a Watch together
-room), and have no profile themselves, nor do disabled accounts. The About, the background, Want to watch and
-whether the lists are private are kept in `profiles.json` on this server alone; the rest is Jellyfin's own
-(what was played, the favourites) or the ratings' (`reviews.json`).
+an About me and a background (a movie's or series' backdrop, or a picture of their own). Members see each
+other's; guests see only a member's card (in a Watch together room), and have no profile themselves, nor do
+disabled accounts. The About, the background, Want to watch and whether the lists are private are kept in
+`profiles.json` on this server alone, and members' own pictures in `profile-backgrounds/`; the rest is
+Jellyfin's own (what was played, the favourites) or the ratings' (`reviews.json`).
 
 | Route | Who | What |
 | --- | --- | --- |
 | `GET Status` | Members, 60 a minute | `{ "Enabled": true, "MaxAbout": 1000, "MaxWantToWatch": 500 }`. A companion without profiles answers 404. |
 | `GET` (no more path) | Members, 60 a minute | `?name=` (1–100 characters): `{ "Users": [{ "UserId", "UserName", "ImageTag" }] }`, up to 20 members whose name holds it, ignoring case: the same name first, then those that begin with it, then by name. Never a guest or a disabled account. |
 | `GET {userId:guid}/Card` | Anyone signed in, guests too | `{ "UserId", "UserName", "ImageTag", "SeriesWatched", "ReviewsWritten" }`: the card Watch together shows. `SeriesWatched` and `ReviewsWritten` are left out when the member keeps their profile private (but for themselves). |
-| `GET {userId:guid}` | Members, 60 a minute | `{ "UserId", "UserName", "ImageTag", "About", "Background", "Private", "IsMe", "Counts": { "Watched", "Watching", "WantToWatch", "Favorites", "Reviews", "SeriesWatched" } }`. `Background` is an item (below) when the caller can see it. With private lists, only their owner gets the lists' counts, and the reviews' (those are anonymous). |
+| `GET {userId:guid}` | Members, 60 a minute | `{ "UserId", "UserName", "ImageTag", "About", "Background", "Private", "IsMe", "Counts": { "Watched", "Watching", "WantToWatch", "Favorites", "Reviews", "SeriesWatched" }, "BackgroundImage" }`. `Background` is an item (below) when the caller can see it; `BackgroundImage`, the tag of the member's own picture when they put one (`GET {userId:guid}/Background`). The two never come together. With private lists, only their owner gets the lists' counts, and the reviews' (those are anonymous). |
 | `GET {userId:guid}/Items` | Members, 120 a minute | `?list=watched`, `watching`, `wantToWatch` or `favorites` `&startIndex=&limit=` (1–50, 24 by default): `{ "Items", "Total" }`, of what the caller can see. `403 private-profile` when the lists are private and the caller isn't their owner. |
 | `GET {userId:guid}/Reviews` | Members, 120 a minute | `?startIndex=&limit=`: `{ "Reviews": [{ "Review", "Item" }], "Total" }`, the member's ratings with a review, newest first, of what the caller can see; `Review` as in `Reviews/Items/{id}`. `403 private-profile` when the profile is private and the caller isn't its owner: those reviews are anonymous. |
-| `PUT Me` | Members, 20 a minute | `{ "About", "BackgroundItemId", "Private" }`: the caller's About me (up to 1000 characters, kept as reviews are; empty is none), a movie or series they can see whose backdrop is their background (none when left out or empty), and whether their lists are theirs alone. Answers the profile as `GET {userId:guid}` does. |
+| `PUT Me` | Members, 20 a minute | `{ "About", "BackgroundItemId", "Private", "KeepUpload" }`: the caller's About me (up to 1000 characters, kept as reviews are; empty is none), a movie or series they can see whose backdrop is their background (none when left out or empty), and whether their lists are theirs alone. A movie or series deletes their own picture, and so does none with `"KeepUpload": false`; with none and `KeepUpload` true or left out, their picture stays (an app that doesn't know of pictures never deletes one). Answers the profile as `GET {userId:guid}` does. |
+| `POST Me/Background` | Members, 10 a minute | The picture's bytes as the body, whatever its `Content-Type` says: a JPEG, a PNG or a WebP of up to 9 MB, at most 8192 pixels wide or tall and 40 million pixels in all, as its own bytes tell. It becomes the caller's background in place of the movie, series or picture they had (an old picture is deleted). `400 bad-image` for anything else, `413 image-too-large` over 9 MB (read no further). Answers the profile. |
+| `GET {userId:guid}/Background` | Members, 120 a minute | `?tag=` (the profile's `BackgroundImage`): the member's own picture, served as what its bytes are (`image/jpeg`, `image/png` or `image/webp`) with `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` of `default-src 'none'; sandbox`. Asked for by its tag it may be kept for a year (a new picture has a new tag), and a replaced one is `404 not-found`; without one, it is asked again each time. Private lists don't hide it, as they don't hide the About. |
 | `GET Me/WantToWatch/{itemId:guid}` | Members, 120 a minute | `{ "Listed" }`: whether the item is on the caller's Want to watch. |
 | `PUT Me/WantToWatch/{itemId:guid}` | Members, 30 a minute | Puts a movie or series they can see on it, first (`404 not-found` for one they can't, `422 not-rateable` for anything else; up to 500, then `409 list-full`). Already there stays where it is. `{ "Listed": true }`. |
 | `DELETE Me/WantToWatch/{itemId:guid}` | Members, 30 a minute | Takes it off; not there counts as taken off. `{ "Listed": false }`. |
@@ -529,8 +532,14 @@ An item is `{ "Id", "Kind", "Name", "SeriesName", "SeriesId", "SeasonNumber", "Y
   *Favorites* are the movies and series they marked. All come from what the member can see, then are narrowed
   to what the caller can see, by name; they are worked out at most once a minute per member.
 - **Private lists** hide Watched, Watching, Want to watch and Favorites (and their counts, and the card's
-  series) from everyone but their owner. The About, the background and the reviews stay: reviews are on the
-  items' pages anyway.
+  series) from everyone but their owner. The About and the background stay. The reviews stay on the items'
+  pages, as anonymous (Ratings and reviews), so they are left out of the profile, its counts and the card
+  for everyone but their owner: listing them there would tell whose they are.
+- **Own pictures** are kept one file each in `profile-backgrounds/` in the plugin's data folder, named by a
+  random tag and readable by the server's own user alone, as the companion's other files. What a picture is
+  comes from its first bytes, never from the name or type it was sent with; anything else is refused. KasuVideo
+  sends a JPEG it made itself in the browser (at most 2560 pixels wide or tall, without the original's
+  EXIF data, such as where a photo was taken).
 - Over those limits, `429` with `Retry-After`. A `profiles.json` that can't be read is never written over:
   `503 store-unavailable` until it can.
 
