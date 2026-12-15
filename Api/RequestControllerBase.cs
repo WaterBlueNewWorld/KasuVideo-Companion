@@ -16,6 +16,12 @@ namespace Jellyfin.Plugin.KasuVideoCompanion.Api;
 /// </summary>
 public abstract class RequestControllerBase : ControllerBase
 {
+    /// <summary>
+    /// The largest body a route that takes a few lines of text accepts (a review, an About me, a
+    /// report's note): far more than the longest such text, far less than the server's own limit.
+    /// </summary>
+    public const int TextBodyLimit = 64 * 1024;
+
     private readonly RequestGate _gate;
     private readonly UserLimiter _limiter;
     private readonly IAuthorizationContext _auth;
@@ -66,9 +72,23 @@ public abstract class RequestControllerBase : ControllerBase
     /// <param name="what">What they do.</param>
     /// <param name="perMinute">How often they may in a minute.</param>
     /// <returns>The refusal, or null.</returns>
-    protected ObjectResult? Wait(Guid caller, string what, int perMinute)
+    protected ObjectResult? Wait(Guid caller, string what, int perMinute) =>
+        _gate.Member(caller).Ok ? Counted(caller, what, perMinute) : null;
+
+    /// <summary>
+    /// Why anyone signed in has to wait, if they do: members and guests alike, for the one route of
+    /// the companion's own that guests reach besides their pass (a member's card).
+    /// </summary>
+    /// <param name="caller">Who asks.</param>
+    /// <param name="what">What they do.</param>
+    /// <param name="perMinute">How often they may in a minute.</param>
+    /// <returns>The refusal, or null.</returns>
+    protected ObjectResult? WaitAnyone(Guid caller, string what, int perMinute) =>
+        caller == Guid.Empty ? null : Counted(caller, what, perMinute);
+
+    private ObjectResult? Counted(Guid caller, string what, int perMinute)
     {
-        if (!_gate.Member(caller).Ok || _limiter.Wait(caller, what, perMinute) is not (> 0 and var seconds))
+        if (_limiter.Wait(caller, what, perMinute) is not (> 0 and var seconds))
         {
             return null;
         }

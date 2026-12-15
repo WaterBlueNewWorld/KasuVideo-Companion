@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 WaterBlueNewWorld
 
+using System.Reflection;
+using System.Text.Json;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Plugin.KasuVideoCompanion.Api;
 using Jellyfin.Plugin.KasuVideoCompanion.Community;
 using Jellyfin.Plugin.KasuVideoCompanion.Requests;
+using MediaBrowser.Controller.Net;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -415,5 +423,75 @@ public sealed class ProfileServiceTests
     {
         _file.Text = "{\"Version\":1,\"Content\":[{\"UserId\":\"" + Mika + "\",\"About\":null,\"BackgroundItemId\":null,\"Private\":false,\"WantToWatch\":[],\"Upload\":\"../profiles.json\"}]}";
         Assert.Equal("store-unavailable", Error(_service.Background(Rin, Mika, null)));
+    }
+
+    [Fact]
+    public void Private_left_out_stays_as_it_was()
+    {
+        Ok(_reviews.Save(Mika, Series, new ReviewInput(4, new string('a', ReviewRules.MinLength))));
+        Assert.True(Ok(_service.Save(Mika, new ProfileInput("Hi", null, true))).Private);
+
+        // An app that sends only the About (JSON without "Private") keeps the profile private,
+        // and the review anonymous.
+        var sent = JsonSerializer.Deserialize<ProfileInput>("{\"About\":\"Hello\"}", new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.Null(sent.Private);
+        var saved = Ok(_service.Save(Mika, sent));
+        Assert.Equal(("Hello", true), (saved.About, saved.Private));
+        Assert.True(Ok(_reviews.ForItem(Rin, Series, 0, 10)).Reviews.Single().Anonymous);
+
+        Assert.False(Ok(_service.Save(Mika, new ProfileInput("Hello", null, false))).Private);
+        Assert.False(Ok(_service.Save(Mika, new ProfileInput("Hello", null))).Private);
+        Assert.False(Ok(_reviews.ForItem(Rin, Series, 0, 10)).Reviews.Single().Anonymous);
+    }
+
+    [Fact]
+    public void An_about_sent_far_over_the_longest_is_refused_before_it_is_cleaned()
+    {
+        var lines = new string('\n', ProfileRules.MaxAbout * ReviewRules.SentFactor);
+        Assert.Null(Ok(_service.Save(Mika, new ProfileInput(lines, null))).About);
+        Assert.Equal("bad-profile", Error(_service.Save(Mika, new ProfileInput(lines + "\n", null))));
+        Assert.Equal("bad-profile", Error(_service.Save(Mika, new ProfileInput(new string('\n', 3_000_000), null))));
+    }
+
+    [Fact]
+    public async Task Guests_cards_are_counted_too()
+    {
+        var limiter = new UserLimiter(_clock);
+        ProfilesController Routes(Guid who) => new(_service, new RequestGate(_people), limiter, new As(who)) { ControllerContext = new() { HttpContext = new DefaultHttpContext() } };
+        foreach (var who in new[] { Guest, Rin })
+        {
+            for (var i = 0; i < 60; i++)
+            {
+                Assert.NotNull((await Routes(who).Card(Mika)).Value);
+            }
+
+            var routes = Routes(who);
+            var refusal = Assert.IsAssignableFrom<ObjectResult>((await routes.Card(Mika)).Result);
+            Assert.Equal(429, refusal.StatusCode);
+            Assert.True(routes.Response.Headers.ContainsKey("Retry-After"));
+        }
+
+        // Each counts for themselves.
+        Assert.NotNull((await Routes(Admin).Card(Mika)).Value);
+    }
+
+    [Theory]
+    [InlineData(typeof(ReviewsController), nameof(ReviewsController.Save))]
+    [InlineData(typeof(ReviewsController), nameof(ReviewsController.Report))]
+    [InlineData(typeof(ProfilesController), nameof(ProfilesController.Save))]
+    public void Routes_that_take_a_few_lines_take_at_most_64_KB(Type controller, string action)
+    {
+        var limit = controller.GetMethod(action)!.GetCustomAttributes().OfType<IRequestSizeLimitMetadata>().Single();
+        Assert.Equal(64 * 1024, limit.MaxRequestBodySize);
+    }
+
+    /// <summary>Jellyfin's sign-in, as the routes read it.</summary>
+    private sealed class As(Guid who) : IAuthorizationContext
+    {
+        public Task<AuthorizationInfo> GetAuthorizationInfo(HttpContext requestContext) => Task.FromResult(Info());
+
+        public Task<AuthorizationInfo> GetAuthorizationInfo(HttpRequest requestContext) => Task.FromResult(Info());
+
+        private AuthorizationInfo Info() => new() { User = new User("someone", "provider", "reset") { Id = who } };
     }
 }

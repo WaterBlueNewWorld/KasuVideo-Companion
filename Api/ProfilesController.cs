@@ -59,8 +59,8 @@ public class ProfilesController : RequestControllerBase
     {
         var caller = await CallerAsync().ConfigureAwait(false);
 
-        // Guests aren't counted by the members' limiter; the guard confines them otherwise.
-        return Wait(caller, "profile-card", 60) is { } refusal ? refusal : Answer(_profiles.Card(caller, userId));
+        // Guests are counted too: it is the one route here they reach.
+        return WaitAnyone(caller, "profile-card", 60) is { } refusal ? refusal : Answer(_profiles.Card(caller, userId));
     }
 
     /// <summary>For members: a member's profile.</summary>
@@ -108,11 +108,12 @@ public class ProfilesController : RequestControllerBase
         return Wait(caller, "profile-reviews", 120) is { } refusal ? refusal : Answer(_profiles.Reviews(caller, userId, startIndex, limit));
     }
 
-    /// <summary>For members: changes their own profile: <c>{"About", "BackgroundItemId", "Private"}</c>.</summary>
+    /// <summary>For members: changes their own profile: <c>{"About", "BackgroundItemId", "Private"}</c> (<c>Private</c> left out stays as it was).</summary>
     /// <param name="input">The profile.</param>
     /// <returns>Their profile as it is now, or why not.</returns>
     [HttpPut("Me")]
     [Authorize]
+    [RequestSizeLimit(TextBodyLimit)]
     public async Task<ActionResult<ProfileView>> Save([FromBody] ProfileInput input)
     {
         var caller = await CallerAsync().ConfigureAwait(false);
