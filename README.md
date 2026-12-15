@@ -717,6 +717,25 @@ out). CI runs it on every push to `main`.
   its first look, three seconds later. Not checked: a search that downloads something (its providers
   were left as they were), and a Bazarr older than 1.6.
 
+- **Ratings, reviews and profiles** (2026-12-14), on throwaway 10.11.11 and 12.1.0 servers: 0.4.0
+  installed from the plugin repository and set up, then 0.5.0 through the catalog from a local copy of the
+  repository (the package as jprm 1.1.0 builds it), 143 checks each; and 0.5.0 on two fresh servers, 125
+  each. Every route as signed out, an API key, two members (one seeing only part of the library), an
+  administrator, and a guest invited into a Watch together group. Ratings in halves and their refusals,
+  what can't be rated or seen, the average and the spread; reports (once each, not one's own, dismissed and
+  made again) and their queue; deleting. Profiles: the lists and a background as each viewer may see them,
+  Want to watch, finding members; a private profile (its lists refused, its reviews anonymous to everyone,
+  the administrator on an item's page too, named only in the reports' queue), and a save without
+  `Private` keeping it private; the guest's card, and every other route refused to the guest and to their
+  token from another device. Pictures of their own: a JPEG sent as `text/html` kept as a JPEG; HTML, SVG,
+  GIF, a broken JPEG, too many pixels and an empty body refused; over 9 MB refused, chunked too; a PNG
+  with HTML after it served only as `image/png`, with `nosniff` and the sandboxing CSP; a path in the tag
+  not found. Bodies over 64 KB answer `413 too-large`, chunked too, and nothing is logged as an error
+  (before the fix, Jellyfin answered them 500); no token, About or review in the server's log. The
+  settings, the request settings and every file were kept through the upgrade, restarts, the released
+  0.4.0 again (which leaves the new files as they are) and 0.5.0 once more. A watched list comes from
+  Jellyfin at most once a minute, so a play shows within a minute. Not checked: a large library's speed.
+
 ## Security
 
 Everything needs a signed-in user, except the notice key (public by design: the rooms Worker
