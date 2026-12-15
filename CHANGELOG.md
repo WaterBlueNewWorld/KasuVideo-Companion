@@ -26,7 +26,7 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
   under `/KasuVideo/Profiles`; the `profiles` capability.
 
 ### Security
-- A rating, a report and a profile take a body of 64 KB at most (`413`), and a review or an About me sent far
+- A rating, a report and a profile take a body of 64 KB at most (`413 too-large`), and a review or an About me sent far
   over its longest is refused before it is cleaned, so a body of empty lines can't take the server's memory.
 - A profile saved without `Private` keeps it as it was: an app that doesn't send it can't make a private
   member's lists public and their reviews signed again.

@@ -11,6 +11,9 @@ using MediaBrowser.Controller.Net;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -481,8 +484,30 @@ public sealed class ProfileServiceTests
     [InlineData(typeof(ProfilesController), nameof(ProfilesController.Save))]
     public void Routes_that_take_a_few_lines_take_at_most_64_KB(Type controller, string action)
     {
-        var limit = controller.GetMethod(action)!.GetCustomAttributes().OfType<IRequestSizeLimitMetadata>().Single();
-        Assert.Equal(64 * 1024, limit.MaxRequestBodySize);
+        var method = controller.GetMethod(action)!;
+        Assert.Equal(64 * 1024, method.GetCustomAttributes().OfType<IRequestSizeLimitMetadata>().Single().MaxRequestBodySize);
+        Assert.NotNull(method.GetCustomAttribute<BodyTooLargeAttribute>());
+    }
+
+    [Fact]
+    public void A_body_over_the_limit_is_refused_as_413_too_large_and_nothing_else_is_caught()
+    {
+        ExceptionContext Thrown(Exception e) =>
+            new(new ActionContext(new DefaultHttpContext(), new RouteData(), new ActionDescriptor()), []) { Exception = e };
+
+        var tooLarge = Thrown(new BadHttpRequestException("Request body too large.", StatusCodes.Status413PayloadTooLarge));
+        new BodyTooLargeAttribute().OnException(tooLarge);
+        var refusal = Assert.IsType<ObjectResult>(tooLarge.Result);
+        Assert.Equal((413, "too-large"), (refusal.StatusCode, refusal.Value?.GetType().GetProperty("Error")?.GetValue(refusal.Value) as string));
+        Assert.True(tooLarge.ExceptionHandled);
+
+        foreach (var other in new Exception[] { new BadHttpRequestException("Bad chunk.", StatusCodes.Status400BadRequest), new IOException("disk") })
+        {
+            var context = Thrown(other);
+            new BodyTooLargeAttribute().OnException(context);
+            Assert.Null(context.Result);
+            Assert.False(context.ExceptionHandled);
+        }
     }
 
     /// <summary>Jellyfin's sign-in, as the routes read it.</summary>

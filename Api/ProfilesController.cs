@@ -114,6 +114,7 @@ public class ProfilesController : RequestControllerBase
     [HttpPut("Me")]
     [Authorize]
     [RequestSizeLimit(TextBodyLimit)]
+    [BodyTooLarge]
     public async Task<ActionResult<ProfileView>> Save([FromBody] ProfileInput input)
     {
         var caller = await CallerAsync().ConfigureAwait(false);
