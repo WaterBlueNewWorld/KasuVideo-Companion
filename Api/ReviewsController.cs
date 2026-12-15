@@ -58,6 +58,7 @@ public class ReviewsController : RequestControllerBase
     [HttpPut("Items/{itemId:guid}/Mine")]
     [Authorize]
     [RequestSizeLimit(TextBodyLimit)]
+    [BodyTooLarge]
     public async Task<ActionResult<ReviewView>> Save([FromRoute] Guid itemId, [FromBody] ReviewInput input)
     {
         var caller = await CallerAsync().ConfigureAwait(false);
@@ -111,6 +112,7 @@ public class ReviewsController : RequestControllerBase
     [HttpPost("{reviewId:guid}/Report")]
     [Authorize]
     [RequestSizeLimit(TextBodyLimit)]
+    [BodyTooLarge]
     public async Task<ActionResult> Report([FromRoute] Guid reviewId, [FromBody] ReviewReportInput input)
     {
         var caller = await CallerAsync().ConfigureAwait(false);

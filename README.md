@@ -156,7 +156,7 @@ administrators' under `/KasuVideo/Subtitles/Admin`; their settings are with seri
 
 What is `null` is left out of an answer. A decision names the `Revision` it was made on. Refusals
 answer `{ "Error": code }`: `off`, `no-user`, `guest-not-allowed`, `not-admin`, `private-profile` (403); `bad-seasons`,
-`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language`, `bad-review`, `bad-report`, `bad-profile`, `bad-image` (400); `not-found` (404); `image-too-large` (413); `already-requested`,
+`bad-options`, `bad-query`, `bad-page`, `bad-check`, `unknown-language`, `bad-review`, `bad-report`, `bad-profile`, `bad-image` (400); `not-found` (404); `image-too-large`, `too-large` (413); `already-requested`,
 `seasons-taken`, `already-available`, `already-reported`, `nothing-to-do`, `not-in-sonarr`, `too-many`, `state`, `changed`,
 `requester-gone`, `list-full` (409);
 `not-requestable`, `not-reportable`, `no-episodes`, `not-rateable` (422);
@@ -496,7 +496,7 @@ keys can't use it.
   which they reported.
 - **Someone whose account is gone** counts no more: their ratings are left out of the average and the
   reviews. Their names are read from Jellyfin each time, so a renamed user's reviews follow.
-- **What is sent:** a body over 64 KB is refused (`413`) by `PUT Items/{itemId:guid}/Mine` and `POST {reviewId:guid}/Report`,
+- **What is sent:** a body over 64 KB is refused (`413 too-large`) by `PUT Items/{itemId:guid}/Mine` and `POST {reviewId:guid}/Report`,
   and a review sent over eight times the longest (5,600 UTF-16 code units, the spaces, empty lines and invisible characters cleaning
   drops included) is `400 bad-review` before it is cleaned.
 - Over those limits, `429` with `Retry-After`. A `reviews.json` that can't be read is never written over: `503 store-unavailable` until
@@ -543,7 +543,7 @@ An item is `{ "Id", "Kind", "Name", "SeriesName", "SeriesId", "SeasonNumber", "Y
   comes from its first bytes, never from the name or type it was sent with; anything else is refused. KasuVideo
   sends a JPEG it made itself in the browser (at most 2560 pixels wide or tall, without the original's
   EXIF data, such as where a photo was taken).
-- **What is sent:** `PUT Me` refuses a body over 64 KB (`413`), and an About sent over eight times the longest (8,000
+- **What is sent:** `PUT Me` refuses a body over 64 KB (`413 too-large`), and an About sent over eight times the longest (8,000
   UTF-16 code units, as for reviews) is `400 bad-profile` before it is cleaned. Guests are counted on the card like everyone
   else.
 - Over those limits, `429` with `Retry-After`. A `profiles.json` that can't be read is never written over:

@@ -46,7 +46,7 @@ public abstract class RequestControllerBase : ControllerBase
         "off" or "no-user" or "guest-not-allowed" or "not-admin" or "private-profile" => StatusCodes.Status403Forbidden,
         "bad-seasons" or "bad-review" or "bad-report" or "bad-profile" or "bad-image" or "bad-options" or "bad-query" or "bad-page" or "bad-check" or "unknown-language" => StatusCodes.Status400BadRequest,
         "not-found" => StatusCodes.Status404NotFound,
-        "image-too-large" => StatusCodes.Status413PayloadTooLarge,
+        "image-too-large" or "too-large" => StatusCodes.Status413PayloadTooLarge,
         "already-requested" or "seasons-taken" or "already-available" or "already-reported" or "nothing-to-do" or "not-in-sonarr" or "too-many" or "state" or "changed" or "requester-gone" or "list-full" => StatusCodes.Status409Conflict,
         "not-requestable" or "not-reportable" or "not-rateable" or "no-episodes" => StatusCodes.Status422UnprocessableEntity,
         "tmdb-unavailable" or "sonarr-unavailable" or "bazarr-unavailable" => StatusCodes.Status424FailedDependency,
