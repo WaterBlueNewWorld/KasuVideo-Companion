@@ -320,8 +320,9 @@ than the one their pass was opened on is refused (`guest-device`).
   those groups, plus an episode's season and series. Items by id (`/Items?ids=…`) only when
   every one was queued, and only what the guest may see. Pictures are public in Jellyfin anyway
   (their list, with the server's file paths, `GET /Items/{id}/Images`, isn't).
-- **The companion:** `Info`, `RoomSettings`, `Guests/Me` and leaving (`DELETE Guests/Me`, only
-  their own pass). Other plugins' routes are refused.
+- **The companion:** `Info`, `RoomSettings`, `Guests/Me`, leaving (`DELETE Guests/Me`, only
+  their own pass) and, from 0.5.0, a member's card (`GET Profiles/{userId}/Card`: their name,
+  picture and two numbers, as Watch together shows them). Other plugins' routes are refused.
 - **Refused, among the rest:** browsing (libraries, `/Items` without ids, search, Latest,
   Resume, Next up, episodes lists), other users, sessions, favourites, played state, downloads,
   writing preferences, Quick Connect, settings, the companion's other routes.
