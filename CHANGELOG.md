@@ -6,6 +6,8 @@ GitHub release notes; Jellyfin's plugin catalog shows `changelog` in `build.yaml
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
 ### Added
 - **Ratings and reviews** of movies, series and seasons, kept on this server alone (`reviews.json`):
   nothing reaches Jellyfin's item metadata or any other service. Members rate what they can see from 0

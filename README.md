@@ -11,7 +11,7 @@
 > * Simple, I was bored and I am lazy.
 
 ## Your AI Slop plugin, sir.
-A Jellyfin server plugin made for KasuVideo, a web frontend for Jellyfin. It does five things
+A Jellyfin server plugin made for KasuVideo, a web frontend for Jellyfin. It does seven things
 Jellyfin itself doesn't do for KasuVideo:
 
 1. **What do the server's plugins add to KasuVideo?** Plugins describe their additions (entries
@@ -33,13 +33,19 @@ Jellyfin itself doesn't do for KasuVideo:
 5. **Subtitle requests** (from 0.4.0). Members ask for subtitles in a language for something they
    can see, an administrator approves, and the companion has the server's own Bazarr look for them
    ([Subtitle requests](#subtitle-requests)).
+6. **Ratings and reviews** (from 0.5.0). Members rate the movies, series and seasons they can
+   see, review them and report others' reviews, kept on this server alone
+   ([Ratings and reviews](#ratings-and-reviews)).
+7. **Profiles** (from 0.5.0). Each member has a profile: what they have watched and want to
+   watch, their reviews and favourites, an About me and a background ([Profiles](#profiles)).
 
 The first two change nothing on the server. Guest passes are off until an administrator turns
 them on; then they make and delete users. Series requests are off until an administrator sets them
 up; then they add series to Sonarr. Subtitle requests are off until an administrator sets them up;
-then they ask Bazarr to search. KasuVideo works without the companion: plugins' additions show
-for administrators only, the "what it does for the server" panel isn't there, and there are no
-guest passes, series requests or subtitle requests.
+then they ask Bazarr to search. Ratings, reviews and profiles are always on, for members; what
+they write is kept in the companion's own files. KasuVideo works without the companion: plugins'
+additions show for administrators only, the "what it does for the server" panel isn't there, and
+there are no guest passes, series requests, subtitle requests, ratings, reviews or profiles.
 
 The manifest format is KasuVideo's, documented in its repository (`docs/PLUGIN_MANIFEST.md`);
 the companion only finds the manifests and hands them over, whatever they contain.
@@ -50,7 +56,7 @@ All under the server's base URL (for example `/jellyfin`, if the server has that
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, from 0.3.0 `seriesRequests` and `playbackSettings`, from 0.4.0 `subtitleRequests`, and from the next version `reviews` and `profiles`. From 0.3.0 it also has `Playback`: `{ "SpeedTest", "HeavyH264", "PictureInPicture" }` ([Playback for everyone](#playback-for-everyone)). |
+| `GET /KasuVideo/Companion/Info` | Any signed-in user | `{ "Name", "Version", "Contract": 1, "Source", "Capabilities" }`. KasuVideo asks it first: a 404 means no companion. `Source` is where this version's source code is (see [License](#license)). `Capabilities` (from 0.2.0) names what this version can do: `manifests`, `implementations`, `settings`, `roomSettings`, `guestPasses`, `endNotices`, from 0.3.0 `seriesRequests` and `playbackSettings`, from 0.4.0 `subtitleRequests`, and from 0.5.0 `reviews` and `profiles`. From 0.3.0 it also has `Playback`: `{ "SpeedTest", "HeavyH264", "PictureInPicture" }` ([Playback for everyone](#playback-for-everyone)). |
 | `GET /KasuVideo/Companion/Manifests` | Any signed-in user | `{ "Manifests": [{ "PluginId", "PluginName", "PluginVersion", "Page", "Manifest" }] }`: the manifest of every **active** plugin, read from the plugin's own resources. A page that isn't JSON is left out and logged (without its content). |
 | `GET /KasuVideo/Companion/Implementations` | Administrators (`RequiresElevation`) | `{ "Plugins": [{ "Id", "Name", "Version", "Status", "Interfaces": [{ "Interface", "Name", "Types" }], "Routes" }] }`: for every plugin, the Jellyfin interfaces its public types implement and the API routes its controllers add. |
 
@@ -463,7 +469,7 @@ been gone for five minutes. Guests never ask.
 
 ## Ratings and reviews
 
-From the next version (capability `reviews`), all under `/KasuVideo/Reviews`. Members rate the movies, series and seasons they can see,
+From 0.5.0 (capability `reviews`), all under `/KasuVideo/Reviews`. Members rate the movies, series and seasons they can see,
 from 0 to 5 stars in halves, with a review if they like (50 to 700 characters), read everyone's, and report a
 review to the administrators. Kept in `reviews.json` (the reports in `review-reports.json`) on this server alone: nothing reaches Jellyfin's item metadata (its community and critic
 ratings stay the providers'), nor TMDB, TheTVDB, MyAnimeList or any other service. Always on; guests and API
@@ -504,7 +510,7 @@ keys can't use it.
 
 ## Profiles
 
-From the next version (capability `profiles`), all under `/KasuVideo/Profiles`. Each member has a profile:
+From 0.5.0 (capability `profiles`), all under `/KasuVideo/Profiles`. Each member has a profile:
 what they have watched, what they are watching, what they want to watch, their reviews, their favourites,
 an About me and a background (a movie's or series' backdrop, or a picture of their own). Members see each
 other's; guests see only a member's card (in a Watch together room), and have no profile themselves, nor do
@@ -566,13 +572,13 @@ installed are offered each new version. It needs Jellyfin 10.11 or newer.
 ### By hand
 
 Build it (below), copy the DLL into a folder of its own under the server's plugin folder,
-`<config>/plugins/KasuVideo Companion_0.4.0.0/`, then restart the server. For a server in
+`<config>/plugins/KasuVideo Companion_0.5.0.0/`, then restart the server. For a server in
 Docker (a container named `jellyfin`, config at `/config`):
 
 ```bash
 # Under Git Bash on Windows, stop it rewriting paths first: export MSYS_NO_PATHCONV=1
 docker cp bin/Release/net9.0/Jellyfin.Plugin.KasuVideoCompanion.dll jellyfin:/tmp/c.dll
-docker exec jellyfin sh -c 'mkdir -p "/config/plugins/KasuVideo Companion_0.4.0.0" && mv /tmp/c.dll "/config/plugins/KasuVideo Companion_0.4.0.0/Jellyfin.Plugin.KasuVideoCompanion.dll"'
+docker exec jellyfin sh -c 'mkdir -p "/config/plugins/KasuVideo Companion_0.5.0.0" && mv /tmp/c.dll "/config/plugins/KasuVideo Companion_0.5.0.0/Jellyfin.Plugin.KasuVideoCompanion.dll"'
 docker restart jellyfin
 ```
 
@@ -598,7 +604,9 @@ provides them.
 dotnet test tests/Jellyfin.Plugin.KasuVideoCompanion.Tests
 ```
 
-The tests (xUnit) run without a Jellyfin server, a Sonarr, a Bazarr or a network: subtitle requests (their
+The tests (xUnit) run without a Jellyfin server, a Sonarr, a Bazarr or a network: ratings and reviews
+(their rules, store, reports, and whose name is shown), profiles (their rules, store, lists, pages, private
+lists, the guests' card and members' own pictures), subtitle requests (their
 rules, settings, searching, and what Bazarr may answer), series requests (their rules,
 store, sending, arriving, what is told to whom, and what TMDB and Sonarr may answer, from servers in
 memory that answer anything), guest passes' rules, store, codes, names and
