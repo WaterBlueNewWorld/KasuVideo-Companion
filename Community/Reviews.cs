@@ -93,6 +93,13 @@ public static class ReviewRules
     public const int MaxLength = 700;
 
     /// <summary>
+    /// How much longer than the longest text what was sent may be (in UTF-16 code units), for the
+    /// spaces, empty lines and invisible characters cleaning drops. Anything longer is refused before
+    /// it is cleaned, so a body of millions of empty lines never becomes millions of strings.
+    /// </summary>
+    public const int SentFactor = 8;
+
+    /// <summary>
     /// A review as it is kept: plain text whose lines stay (as <c>\n</c>), with no control or
     /// direction characters, no more than one empty line in a row, no spaces at a line's ends.
     /// </summary>
@@ -144,6 +151,12 @@ public static class ReviewRules
     /// <returns>True when it may.</returns>
     public static bool Valid(ReviewInput? input, out string? text)
     {
+        if (input?.Text is { Length: > MaxLength * SentFactor })
+        {
+            text = null;
+            return false;
+        }
+
         text = Clean(input?.Text);
         return input is not null && ValidStars(input.Stars)
             && (text is null || Length(text) is >= MinLength and <= MaxLength);

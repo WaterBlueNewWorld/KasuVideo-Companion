@@ -496,6 +496,9 @@ keys can't use it.
   which they reported.
 - **Someone whose account is gone** counts no more: their ratings are left out of the average and the
   reviews. Their names are read from Jellyfin each time, so a renamed user's reviews follow.
+- **What is sent:** a body over 64 KB is refused (`413`) by `PUT Items/{itemId:guid}/Mine` and `POST {reviewId:guid}/Report`,
+  and a review sent over eight times the longest (5,600 UTF-16 code units, the spaces, empty lines and invisible characters cleaning
+  drops included) is `400 bad-review` before it is cleaned.
 - Over those limits, `429` with `Retry-After`. A `reviews.json` that can't be read is never written over: `503 store-unavailable` until
   it can.
 
@@ -513,11 +516,11 @@ Jellyfin's own (what was played, the favourites) or the ratings' (`reviews.json`
 | --- | --- | --- |
 | `GET Status` | Members, 60 a minute | `{ "Enabled": true, "MaxAbout": 1000, "MaxWantToWatch": 500 }`. A companion without profiles answers 404. |
 | `GET` (no more path) | Members, 60 a minute | `?name=` (1–100 characters): `{ "Users": [{ "UserId", "UserName", "ImageTag" }] }`, up to 20 members whose name holds it, ignoring case: the same name first, then those that begin with it, then by name. Never a guest or a disabled account. |
-| `GET {userId:guid}/Card` | Anyone signed in, guests too | `{ "UserId", "UserName", "ImageTag", "SeriesWatched", "ReviewsWritten" }`: the card Watch together shows. `SeriesWatched` and `ReviewsWritten` are left out when the member keeps their profile private (but for themselves). |
+| `GET {userId:guid}/Card` | Anyone signed in, guests too, 60 a minute | `{ "UserId", "UserName", "ImageTag", "SeriesWatched", "ReviewsWritten" }`: the card Watch together shows. `SeriesWatched` and `ReviewsWritten` are left out when the member keeps their profile private (but for themselves). |
 | `GET {userId:guid}` | Members, 60 a minute | `{ "UserId", "UserName", "ImageTag", "About", "Background", "Private", "IsMe", "Counts": { "Watched", "Watching", "WantToWatch", "Favorites", "Reviews", "SeriesWatched" }, "BackgroundImage" }`. `Background` is an item (below) when the caller can see it; `BackgroundImage`, the tag of the member's own picture when they put one (`GET {userId:guid}/Background`). The two never come together. With private lists, only their owner gets the lists' counts, and the reviews' (those are anonymous). |
 | `GET {userId:guid}/Items` | Members, 120 a minute | `?list=watched`, `watching`, `wantToWatch` or `favorites` `&startIndex=&limit=` (1–50, 24 by default): `{ "Items", "Total" }`, of what the caller can see. `403 private-profile` when the lists are private and the caller isn't their owner. |
 | `GET {userId:guid}/Reviews` | Members, 120 a minute | `?startIndex=&limit=`: `{ "Reviews": [{ "Review", "Item" }], "Total" }`, the member's ratings with a review, newest first, of what the caller can see; `Review` as in `Reviews/Items/{id}`. `403 private-profile` when the profile is private and the caller isn't its owner: those reviews are anonymous. |
-| `PUT Me` | Members, 20 a minute | `{ "About", "BackgroundItemId", "Private", "KeepUpload" }`: the caller's About me (up to 1000 characters, kept as reviews are; empty is none), a movie or series they can see whose backdrop is their background (none when left out or empty), and whether their lists are theirs alone. A movie or series deletes their own picture, and so does none with `"KeepUpload": false`; with none and `KeepUpload` true or left out, their picture stays (an app that doesn't know of pictures never deletes one). Answers the profile as `GET {userId:guid}` does. |
+| `PUT Me` | Members, 20 a minute | `{ "About", "BackgroundItemId", "Private", "KeepUpload" }`: the caller's About me (up to 1000 characters, kept as reviews are; empty is none), a movie or series they can see whose backdrop is their background (none when left out or empty), and whether their lists are theirs alone (left out, they stay as they were, so an app that doesn't send it never makes a private member's reviews signed again). A movie or series deletes their own picture, and so does none with `"KeepUpload": false`; with none and `KeepUpload` true or left out, their picture stays (an app that doesn't know of pictures never deletes one). Answers the profile as `GET {userId:guid}` does. |
 | `POST Me/Background` | Members, 10 a minute | The picture's bytes as the body, whatever its `Content-Type` says: a JPEG, a PNG or a WebP of up to 9 MB, at most 8192 pixels wide or tall and 40 million pixels in all, as its own bytes tell. It becomes the caller's background in place of the movie, series or picture they had (an old picture is deleted). `400 bad-image` for anything else, `413 image-too-large` over 9 MB (read no further). Answers the profile. |
 | `GET {userId:guid}/Background` | Members, 120 a minute | `?tag=` (the profile's `BackgroundImage`): the member's own picture, served as what its bytes are (`image/jpeg`, `image/png` or `image/webp`) with `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` of `default-src 'none'; sandbox`. Asked for by its tag it may be kept for a year (a new picture has a new tag), and a replaced one is `404 not-found`; without one, it is asked again each time. Private lists don't hide it, as they don't hide the About. |
 | `GET Me/WantToWatch/{itemId:guid}` | Members, 120 a minute | `{ "Listed" }`: whether the item is on the caller's Want to watch. |
@@ -540,6 +543,9 @@ An item is `{ "Id", "Kind", "Name", "SeriesName", "SeriesId", "SeasonNumber", "Y
   comes from its first bytes, never from the name or type it was sent with; anything else is refused. KasuVideo
   sends a JPEG it made itself in the browser (at most 2560 pixels wide or tall, without the original's
   EXIF data, such as where a photo was taken).
+- **What is sent:** `PUT Me` refuses a body over 64 KB (`413`), and an About sent over eight times the longest (8,000
+  UTF-16 code units, as for reviews) is `400 bad-profile` before it is cleaned. Guests are counted on the card like everyone
+  else.
 - Over those limits, `429` with `Retry-After`. A `profiles.json` that can't be read is never written over:
   `503 store-unavailable` until it can.
 

@@ -125,6 +125,17 @@ public sealed class ReviewServiceTests
     }
 
     [Fact]
+    public void What_is_sent_far_over_the_longest_is_refused_before_it_is_cleaned()
+    {
+        // Empty lines clean to nothing (a rating alone), up to eight times the longest review.
+        var lines = new string('\n', ReviewRules.MaxLength * ReviewRules.SentFactor);
+        Assert.Null(Ok(_reviews.Save(Mika, Movie, new ReviewInput(3, lines))).Text);
+        Assert.Equal("bad-review", Error(_reviews.Save(Mika, Movie, new ReviewInput(3, lines + "\n"))));
+        Assert.Equal("bad-review", Error(_reviews.Save(Rin, Movie, new ReviewInput(3, new string('\n', 3_000_000)))));
+        Assert.Equal(3, Ok(_reviews.ForItem(Mika, Movie, 0, 10)).Mine!.Stars);
+    }
+
+    [Fact]
     public void A_review_keeps_its_lines_and_nothing_invisible()
     {
         var text = "  First line‮ here.\r\n\r\n\r\n\tSecond\u0007 line  \n" + Long + "\n\n";

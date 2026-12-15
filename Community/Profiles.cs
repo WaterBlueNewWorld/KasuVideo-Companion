@@ -30,9 +30,9 @@ public sealed record Profile(Guid UserId, string? About, Guid? BackgroundItemId,
 /// <summary>What a member changes of their profile.</summary>
 /// <param name="About">Their About me (up to <see cref="ProfileRules.MaxAbout"/> characters), or null.</param>
 /// <param name="BackgroundItemId">A movie or series they can see, or null for none. One replaces their own picture.</param>
-/// <param name="Private">Whether their lists are for them alone.</param>
+/// <param name="Private">Whether their lists are for them alone; left out (null), as it was, so an app that doesn't send it never signs a private member's reviews again.</param>
 /// <param name="KeepUpload">Without a <paramref name="BackgroundItemId"/>: whether their own picture stays the background (the default, so an app that doesn't know of pictures never deletes one) or goes (false: no background at all).</param>
-public sealed record ProfileInput(string? About, Guid? BackgroundItemId, bool Private, bool KeepUpload = true);
+public sealed record ProfileInput(string? About, Guid? BackgroundItemId, bool? Private = null, bool KeepUpload = true);
 
 /// <summary>What profiles allow on this server.</summary>
 /// <param name="Enabled">Always true: profiles are there with the companion.</param>
@@ -125,6 +125,12 @@ public static class ProfileRules
     /// <returns>True when it may.</returns>
     public static bool ValidAbout(ProfileInput? input, out string? about)
     {
+        if (input?.About is { Length: > MaxAbout * ReviewRules.SentFactor })
+        {
+            about = null;
+            return false;
+        }
+
         about = ReviewRules.Clean(input?.About);
         return input is not null && (about is null || ReviewRules.Length(about) <= MaxAbout);
     }
@@ -348,7 +354,7 @@ public sealed class ProfileService
         return Write(() => _store.Update(caller, old =>
             {
                 dropped = keep ? null : old.Upload;
-                return old with { About = about, BackgroundItemId = backgroundId, Private = input.Private, Upload = keep ? old.Upload : null };
+                return old with { About = about, BackgroundItemId = backgroundId, Private = input.Private ?? old.Private, Upload = keep ? old.Upload : null };
             }))
             .Then(profile =>
             {
