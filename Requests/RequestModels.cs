@@ -28,6 +28,9 @@ public sealed record RequestError(string Code)
     /// <summary>A picture heavier than the rules allow.</summary>
     public static readonly RequestError ImageTooLarge = new("image-too-large");
 
+    /// <summary>A body over the route's limit (<see cref="Api.RequestControllerBase.TextBodyLimit"/>).</summary>
+    public static readonly RequestError TooLarge = new("too-large");
+
     /// <summary>That profile's lists are kept private by its owner.</summary>
     public static readonly RequestError PrivateProfile = new("private-profile");
 
